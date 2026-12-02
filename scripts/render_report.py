@@ -20,7 +20,7 @@ def _render_paper_full(
     if affil:
         lines.append(f"- Affiliation: {affil}")
     lines.extend([
-        f"- Published: {paper.get('published', '')}",
+        f"- Date: {paper.get('published', '')}",
         f"- arXiv: {paper.get('link', '')}",
         f"- PDF: {paper.get('pdf_link', '')}",
         f"- Keywords: {keyword_text}",

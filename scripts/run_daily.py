@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import argparse
 import datetime as dt
 import json
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -248,7 +250,11 @@ def _enrich_groups_for_email(
     return enriched
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Generate the astroReport daily digest")
+    parser.add_argument("--fetch-only", action="store_true",
+                        help="Check arXiv and dedup; do not call the model, write reports or send mail")
+    args = parser.parse_args(argv if argv is not None else [])
     shanghai_now = dt.datetime.now(ZoneInfo("Asia/Shanghai"))
     now_utc = dt.datetime.now(dt.timezone.utc)
     report_date = shanghai_now.strftime("%Y-%m-%d")
@@ -266,23 +272,9 @@ def main() -> int:
     index = _load_index(index_path)
     reports = index.get("reports", [])
 
-    base_lookback_hours = int(arxiv_cfg.get("lookback_hours", 48))
-    # On Monday (weekday 0), extend lookback to cover the weekend gap:
-    # Friday papers have published≈Fri 18:00 UTC, but Monday runs at ~04:00 UTC
-    # so the gap is ~58h; use 96h to be safe.
-    weekday = shanghai_now.weekday()  # 0=Monday
-    lookback_hours = max(base_lookback_hours,
-                         96) if weekday == 0 else base_lookback_hours
-
     categories = arxiv_cfg.get("categories", [])
-    print(
-        f"[2/7] 拉取 arXiv  categories={categories}  lookback_hours={lookback_hours}"
-    )
-    papers = fetch_papers(
-        categories=categories,
-        max_results=int(arxiv_cfg.get("max_results", 200)),
-        lookback_hours=lookback_hours,
-    )
+    print(f"[2/7] 拉取 arXiv 公告  categories={categories}")
+    papers = fetch_papers(categories=categories, now=now_utc)
     fetched_count = len(papers)
     print(f"      获取到 {fetched_count} 篇论文")
 
@@ -303,6 +295,10 @@ def main() -> int:
             history_keys.add(key)
     papers = deduped_papers
     print(f"      去除重复 {removed_duplicates} 篇，剩余 {len(papers)} 篇")
+
+    if args.fetch_only:
+        print("      抓取检查结束：未调用模型、未写日报、未发邮件")
+        return 0
 
     openai_cfg = cfg.get("openai", {})
     openai_key = os.getenv("OPENAI_API_KEY", "")
@@ -536,4 +532,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

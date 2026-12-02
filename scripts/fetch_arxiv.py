@@ -1,27 +1,27 @@
 from __future__ import annotations
 
 import datetime as dt
+from zoneinfo import ZoneInfo
 from email.utils import parsedate_to_datetime
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from typing import Any
 
 ARXIV_API = "https://export.arxiv.org/api/query"
-ARXIV_RSS = "https://export.arxiv.org/rss/{category}"
+ARXIV_NEWS = "https://rss.arxiv.org/{format}/{categories}"
+ARXIV_TZ = ZoneInfo("America/New_York")
+ARXIV_ID = re.compile(r"(?:\d{4}\.\d{4,5}|[a-z][a-z.\-]*/\d{7})", re.I)
 USER_AGENT = "astroReportBot/1.0 (contact: report@astrocang.com)"
 ATOM_NS = {"atom": "http://www.w3.org/2005/Atom"}
 ARXIV_NS = {"arxiv": "http://arxiv.org/schemas/atom"}
 DC_NS = {"dc": "http://purl.org/dc/elements/1.1/"}
 
 _SUMMARY_PREFIX_RE = re.compile(
-    r"^(?:arXiv:[^\n]+\s+Announce Type:[^\n]+\s+)?Abstract:\s*", re.I)
-
-
-def _build_query(categories: list[str]) -> str:
-    return " OR ".join(f"cat:{c}" for c in categories)
+    r"^(?:arXiv:\S+\s+Announce Type:\s*[\w-]+\s+)?Abstract:\s*", re.I)
 
 
 def _normalize_paper_key(value: str) -> str:
@@ -34,6 +34,7 @@ def _normalize_paper_key(value: str) -> str:
         text = text.split("/abs/", 1)[1]
     elif "/pdf/" in text:
         text = text.split("/pdf/", 1)[1]
+    text = text.split("?", 1)[0].split("#", 1)[0]
     if text.endswith(".pdf"):
         text = text[:-4]
     text = re.sub(r"v\d+$", "", text)
@@ -79,11 +80,16 @@ def _request_xml(url: str) -> ET.Element:
         try:
             with urllib.request.urlopen(req, timeout=45) as resp:
                 content = resp.read()
+                print(f"      arXiv HTTP {resp.status}: {url} ({len(content)} bytes)")
             last_error = None
             break
         except Exception as err:
             last_error = err
-            time.sleep(2 * (attempt + 1))
+            reason = (f"HTTP {err.code}" if isinstance(err, urllib.error.HTTPError)
+                      else type(err).__name__)
+            print(f"      arXiv {reason}, attempt {attempt + 1}/3: {url}")
+            if attempt < 2:
+                time.sleep(2 * (attempt + 1))
 
     if last_error is not None:
         raise RuntimeError(f"请求失败: {url}") from last_error
@@ -147,29 +153,6 @@ def _parse_entry(entry: ET.Element) -> dict[str, Any]:
     }
 
 
-def _request_entries(query: str, start: int,
-                     page_size: int) -> list[ET.Element]:
-    params = {
-        "search_query": query,
-        "start": start,
-        "max_results": page_size,
-        "sortBy": "submittedDate",
-        "sortOrder": "descending",
-    }
-    url = f"{ARXIV_API}?{urllib.parse.urlencode(params)}"
-    root = _request_xml(url)
-    return root.findall("atom:entry", ATOM_NS)
-
-
-def _request_rss_items(category: str) -> list[ET.Element]:
-    url = ARXIV_RSS.format(category=urllib.parse.quote(category, safe=""))
-    root = _request_xml(url)
-    channel = root.find("channel")
-    if channel is None:
-        return []
-    return channel.findall("item")
-
-
 def _parse_rss_item(item: ET.Element) -> dict[str, Any]:
     title = (item.findtext("title", default="") or "").strip()
     description = item.findtext("description", default="") or ""
@@ -205,84 +188,70 @@ def _parse_rss_item(item: ET.Element) -> dict[str, Any]:
     }
 
 
-def _fetch_api_papers(categories: list[str], max_results: int,
-                      lookback_hours: int) -> list[dict[str, Any]]:
-    query = _build_query(categories)
-    page_size = max(1, int(max_results))
+def _parse_news(root: ET.Element, source: str,
+                expected_date: dt.date) -> list[dict[str, Any]]:
+    if source == "rss":
+        if root.tag != "rss" or (channel := root.find("channel")) is None:
+            raise ValueError("invalid RSS channel")
+        stamp = channel.findtext("pubDate", default="")
+        built = channel.findtext("lastBuildDate", default="")
+        entries = channel.findall("item")
+        parse = _parse_rss_item
+    else:
+        if root.tag != "{http://www.w3.org/2005/Atom}feed":
+            raise ValueError("invalid Atom news feed")
+        built = root.findtext("atom:updated", default="", namespaces=ATOM_NS)
+        entries = root.findall("atom:entry", ATOM_NS)
+        # Atom uses entry published for the announcement, feed updated for
+        # generation. This is the news feed, not the Atom search API.
+        stamp = (entries[0].findtext("atom:published", default="", namespaces=ATOM_NS)
+                 if entries else built)
+        parse = _parse_entry
 
-    now_utc = dt.datetime.now(dt.timezone.utc)
-    cutoff = now_utc - dt.timedelta(hours=lookback_hours)
-
-    papers: list[dict[str, Any]] = []
-    start = 0
-    max_pages = 20
-
-    for _ in range(max_pages):
-        entries = _request_entries(query=query,
-                                   start=start,
-                                   page_size=page_size)
-        if not entries:
-            break
-
-        reached_cutoff = False
-        for entry in entries:
-            paper = _parse_entry(entry)
-            published_at = _parse_published(paper["published"])
-            if published_at is None:
-                continue
-            if published_at >= cutoff:
-                papers.append(paper)
-                continue
-            reached_cutoff = True
-            break
-
-        if reached_cutoff or len(entries) < page_size:
-            break
-        start += page_size
-
-    return papers
-
-
-def _fetch_rss_papers(categories: list[str],
-                      lookback_hours: int) -> list[dict[str, Any]]:
-    now_utc = dt.datetime.now(dt.timezone.utc)
-    cutoff = now_utc - dt.timedelta(hours=lookback_hours)
-
-    papers: list[dict[str, Any]] = []
-    for category in categories:
-        for item in _request_rss_items(category):
-            paper = _parse_rss_item(item)
-            published_at = _parse_published(paper["published"])
-            if published_at is None or published_at < cutoff:
-                continue
-            if category not in paper["categories"]:
-                paper["categories"] = [category, *paper["categories"]]
-            papers.append(paper)
-
-    return papers
-
-
-def fetch_papers(categories: list[str], max_results: int,
-                 lookback_hours: int) -> list[dict[str, Any]]:
-    try:
-        papers = _fetch_api_papers(
-            categories=categories,
-            max_results=max_results,
-            lookback_hours=lookback_hours,
-        )
-    except Exception:
-        papers = _fetch_rss_papers(
-            categories=categories,
-            lookback_hours=lookback_hours,
-        )
+    print(f"      arXiv {source}: announcement={stamp!r}, generated={built!r}, "
+          f"raw={len(entries)}, expected={expected_date}")
+    published_at = _parse_published(stamp)
+    if not published_at or published_at.astimezone(ARXIV_TZ).date() != expected_date:
+        raise ValueError(f"{source} feed does not cover announcement {expected_date}")
 
     dedup: dict[str, dict[str, Any]] = {}
-    for paper in papers:
+    for entry in entries:
+        paper = parse(entry)
         key = _paper_key(paper)
-        if key:
-            dedup[key] = paper
+        announced = _parse_published(paper["published"])
+        if (not ARXIV_ID.fullmatch(key) or not paper["title"] or not announced
+                or announced.astimezone(ARXIV_TZ).date() != expected_date
+                or not paper["summary"].strip()):
+            raise ValueError(f"invalid or out-of-batch article in {source} feed")
+        paper.update(id=key, summary=_clean_summary(paper["summary"]),
+                     link=f"https://arxiv.org/abs/{key}",
+                     pdf_link=f"https://arxiv.org/pdf/{key}.pdf",
+                     published=announced.isoformat())
+        dedup.setdefault(key, paper)
+    print(f"      arXiv {source}: unique={len(dedup)}")
+    return list(dedup.values())
 
-    sorted_papers = sorted(dedup.values(),
-                           key=lambda x: x["published"],
-                           reverse=True)
-    return sorted_papers
+
+def fetch_papers(categories: list[str], *,
+                 now: dt.datetime | None = None) -> list[dict[str, Any]]:
+    """Fetch today's official announcement, with Atom verification on empty RSS."""
+    if not categories or not all(re.fullmatch(r"[a-z]+(?:-[a-z]+)*(?:\.[A-Z]{2})?", c)
+                                 for c in categories):
+        raise ValueError("configure at least one valid arXiv category")
+    expected_date = (now or dt.datetime.now(dt.timezone.utc)).astimezone(ARXIV_TZ).date()
+    category_query = "+".join(urllib.parse.quote(c, safe="") for c in dict.fromkeys(categories))
+
+    results: dict[str, list[dict[str, Any]]] = {}
+    for source in ("rss", "atom"):
+        url = ARXIV_NEWS.format(format=source, categories=category_query)
+        try:
+            results[source] = _parse_news(_request_xml(url), source, expected_date)
+        except (RuntimeError, ValueError, ET.ParseError) as err:
+            print(f"      arXiv {source} unavailable: {err}")
+            continue
+        if results[source]:
+            return results[source]
+
+    if len(results) == 2:
+        return []  # Both formats verified the current announcement is empty.
+    raise RuntimeError("arXiv announcement unavailable or empty without verification; no report sent")

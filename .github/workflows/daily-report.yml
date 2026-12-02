@@ -2,8 +2,14 @@ name: Daily arXiv Report
 
 on:
   schedule:
-    - cron: "0 2 * * 1-5"
+    # The official arXiv news feeds refresh by 05:00 UTC (13:00 Beijing).
+    - cron: "20 5 * * 1-5"
   workflow_dispatch:
+    inputs:
+      fetch_only:
+        description: "Check the arXiv announcement without writing or sending a report"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -30,7 +36,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Check arXiv announcement (no email or secrets)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.fetch_only }}
+        run: python -u -m scripts.run_daily --fetch-only
       - name: Generate report and send email
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.fetch_only }}
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_PLATFORM }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
@@ -39,6 +49,7 @@ jobs:
           python -u -m scripts.run_daily
 
       - name: Commit and push artifacts
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.fetch_only }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

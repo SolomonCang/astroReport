@@ -4,7 +4,7 @@
 
 ## 功能
 
-- 每个工作日北京时间 10:00 自动抓取 arXiv 指定子分类（周末不触发）
+- 每个工作日北京时间 13:20 自动抓取 arXiv 指定子分类的公告（周末不触发）
 - 使用 OpenAI 兼容接口自动生成中文完整报告与精简摘要（支持自定义 endpoint）
 - 完整报告写入仓库，云端保留 15 天（约10个工作日）
 - 每天通过 Resend 邮件发送精简版，含完整版链接与论文链接
@@ -44,9 +44,7 @@
 ```json
 {
   "arxiv": {
-    "categories": ["astro-ph.EP", "astro-ph.SR"],
-    "max_results": 200,
-    "lookback_hours": 48
+    "categories": ["astro-ph.EP", "astro-ph.SR"]
   },
   "report": {
     "dedup_lookback_days": 15,
@@ -58,12 +56,13 @@
 字段说明：
 
 - `arxiv.categories`: arXiv 子分类数组
-- `arxiv.max_results`: 每页抓取条数（脚本会分页拉取直到覆盖回看窗口）
-- `arxiv.lookback_hours`: 抓取时间回看窗口（小时）
 - `report.dedup_lookback_days`: 与历史日报去重的回看天数（默认15）
 - `report.retention_days`: 报告保留天数，超期后由清理工作流删除（默认15）
 
 ## 3. 手动测试
+
+Daily arXiv Report 手动运行默认启用 `fetch_only`，只检查公告及去重，不写入报告、不调用模型、不发邮件。定时任务在 [arXiv 官方公告 feed](https://info.arxiv.org/help/rss.html) 刷新后运行，以公告日而非投稿时间决定收录。RSS 为空或不可用时查询官方 Atom 公告；两种格式不能确认空结果时，任务失败而不是群发 0 篇日报。独立的 Check Text Summary (No Email) 可检查模型。
+
 
 进入 Actions 页面，手动运行 Manual Email Test。
 

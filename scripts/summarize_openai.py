@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -123,17 +124,31 @@ def _request_worker() -> None:
         with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_SECONDS) as resp:
             result = {"response": json.loads(resp.read().decode("utf-8"))}
     except urllib.error.HTTPError as exc:
-        result = {"error": f"HTTP {exc.code}: {exc.read().decode('utf-8', errors='replace')}"}
+        # Log status and a short provider error code, never the response body.
+        error_code = ""
+        try:
+            error = json.loads(exc.read(65536)).get("error", {})
+            value = error.get("code") or error.get("type")
+            if isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,79}", value):
+                error_code = f" ({value})"
+        except (ValueError, AttributeError, OSError):
+            pass
+        result = {"error": f"HTTP {exc.code}{error_code}"}
     except Exception as exc:
-        result = {"error": f"{type(exc).__name__}: {exc}"}
+        result = {"error": type(exc).__name__}
     output = json.dumps(result, ensure_ascii=False)
     print(output.replace(key, "[redacted]") if key else output)
 
 
 def _log_error(msg: str) -> None:
+    safe = msg
+    key = os.environ.get("OPENAI_API_KEY")
+    if key:
+        safe = safe.replace(key, "[redacted]")
+    print(f"      摘要诊断: {safe.splitlines()[0][:250]}")
     try:
         with open("summarize_openai_error.log", "a", encoding="utf-8") as f:
-            f.write(msg + "\n")
+            f.write(safe + "\n")
     except Exception:
         pass
 
