@@ -83,8 +83,11 @@ def _call_api(url: str, api_key: str, payload: dict) -> dict:
         # The daily summarizer uses GPT-6 Luna without reasoning so its token
         # budget goes to the final JSON and temperature remains supported.
         model = payload.get("model", "")
-        if model == "gpt-6-luna" or model.startswith("gpt-5.4"):
+        if model in {"gpt-6-luna", "gpt-6.1-terra"} or model.startswith("gpt-5.4"):
             payload.setdefault("reasoning_effort", "none")
+        if model == "gpt-6.1-terra":
+            # Leave sampling at the provider default for Terra.
+            payload.pop("temperature", None)
     elif hostname == "api.deepseek.com":
         # Current DeepSeek models default to thinking; summaries need final JSON.
         payload = {"thinking": {"type": "disabled"}, **payload}
