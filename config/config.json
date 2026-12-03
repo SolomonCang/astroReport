@@ -7,7 +7,7 @@
     "retention_days": 5
   },
   "openai": {
-    "model": "gpt-6-luna",
+    "model": "gpt-6.1-terra",
     "api_base": "https://api.openai.com/v1"
   },
   "email": {
