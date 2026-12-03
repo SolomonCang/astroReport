@@ -1,6 +1,8 @@
 name: Check Text Summary (No Email)
 
 on:
+  push:
+    branches: [verify/terra-summary-20261203]
   workflow_dispatch:
     inputs:
       paper_limit:
@@ -41,9 +43,9 @@ jobs:
       - name: Check summary generation without email
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_PLATFORM }}
-          PAPER_LIMIT: ${{ inputs.paper_limit }}
-          SAMPLE_SOURCE: ${{ inputs.sample_source }}
-          BATCH_SIZE: ${{ inputs.batch_size }}
+          PAPER_LIMIT: ${{ inputs.paper_limit || '4' }}
+          SAMPLE_SOURCE: ${{ inputs.sample_source || 'reference_sample' }}
+          BATCH_SIZE: ${{ inputs.batch_size || '3' }}
           SERVICE_PROBE: ${{ inputs.service_probe }}
         run: |
           if [ "$SERVICE_PROBE" = "true" ]; then
