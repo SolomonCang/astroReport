@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       recipient_email:
-        description: "测试收件邮箱（留空时使用 config/config.json 中的 mail_list）"
+        description: "测试收件邮箱（留空时使用 REPORT_RECIPIENTS 或 config/config.json 中的 mail_list）"
         required: false
         type: string
 
@@ -36,73 +36,8 @@ jobs:
       - name: Send a manual test email
         env:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          REPORT_RECIPIENTS: ${{ secrets.REPORT_RECIPIENTS }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
           TEST_RECIPIENT_EMAIL: ${{ inputs.recipient_email }}
         run: |
-          python - <<'PY'
-          import datetime as dt
-          import json
-          import os
-          import urllib.error
-          import urllib.request
-
-          resend_api_key = os.getenv("RESEND_API_KEY", "")
-
-          with open("config/config.json", "r", encoding="utf-8") as f:
-            cfg = json.load(f)
-          from_email = cfg.get("email", {}).get("from_email", "")
-          recipient = os.getenv("TEST_RECIPIENT_EMAIL", "").strip()
-          to_emails = [recipient] if recipient else cfg.get("mail_list", [])
-
-          missing = [
-            key for key, value in {
-              "RESEND_API_KEY": resend_api_key,
-              "email.from_email in config/config.json": from_email,
-            }.items() if not value
-          ]
-          if missing:
-            raise SystemExit(f"missing required configuration: {', '.join(missing)}")
-          if not to_emails:
-            raise SystemExit("mail_list is empty in config/config.json")
-
-          now = dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
-          subject = f"[astroReport] Manual Email Test - {now}"
-          html = (
-              "<h2>astroReport 邮件测试</h2>"
-              f"<p>触发时间：{now}</p>"
-              "<p>如果你收到这封邮件，说明 Resend 凭据、发件域名和收件配置可用。</p>"
-          )
-
-          payload = {
-            "from": from_email,
-            "to": to_emails,
-            "subject": subject,
-            "html": html,
-          }
-          req = urllib.request.Request(
-            "https://api.resend.com/emails",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-              "Content-Type": "application/json",
-                "Accept": "application/json",
-                "User-Agent": "astroReport-mail-test/1.0 (+github-actions)",
-              "Authorization": f"Bearer {resend_api_key}",
-            },
-            method="POST",
-          )
-
-          try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-              body = resp.read().decode("utf-8", errors="replace")
-              print(f"resend_status={resp.status}")
-              print(f"resend_response={body}")
-          except urllib.error.HTTPError as e:
-            body = e.read().decode("utf-8", errors="replace")
-            print(f"resend_status={e.code}")
-            print(f"resend_response={body}")
-            raise SystemExit("manual email test failed")
-          except Exception as e:
-            print(f"resend_error={type(e).__name__}: {e}")
-            raise SystemExit("manual email test failed")
-
-          print("manual email test sent")
-          PY
+          python -u -m astroreport.delivery --test

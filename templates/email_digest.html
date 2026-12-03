@@ -1,331 +1,187 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>astroReport {{ report_date }}</title>
-    <style>
-        body {
-            margin: 0;
-            padding: 0;
-            background: #eef3f8;
-            color: #1f2a37;
-            font-family: "Avenir Next", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-        }
-        .wrap {
-            width: 100%;
-            padding: 28px 14px;
-            box-sizing: border-box;
-        }
-        .card {
-            max-width: 760px;
-            margin: 0 auto;
-            background: #ffffff;
-            border: 1px solid #dbe3ec;
-            border-radius: 14px;
-            overflow: hidden;
-        }
-        .hero {
-            background: linear-gradient(135deg, #0b3a5b 0%, #175676 100%);
-            color: #ffffff;
-            padding: 22px 24px 20px;
-        }
-        .tag {
-            display: inline-block;
-            padding: 4px 10px;
-            font-size: 12px;
-            letter-spacing: 0.03em;
-            border-radius: 999px;
-            background: rgba(255, 255, 255, 0.2);
-            margin-bottom: 10px;
-        }
-        .title {
-            margin: 0;
-            font-size: 24px;
-            line-height: 1.3;
-            font-weight: 700;
-        }
-        .date {
-            margin-top: 6px;
-            opacity: 0.9;
-            font-size: 14px;
-        }
-        .body {
-            padding: 22px 24px 20px;
-        }
-        .metrics {
-            display: flex;
-            gap: 16px;
-            margin-bottom: 18px;
-        }
-        .metric {
-            background: #f4f8fc;
-            border: 1px solid #dbe9f5;
-            border-radius: 10px;
-            padding: 10px 14px;
-            text-align: center;
-            min-width: 72px;
-        }
-        .metric-value {
-            display: block;
-            font-size: 20px;
-            font-weight: 700;
-            color: #0b3a5b;
-            line-height: 1.2;
-        }
-        .metric-label {
-            display: block;
-            font-size: 12px;
-            color: #5b6b7d;
-            margin-top: 2px;
-        }
-        .cta {
-            display: inline-block;
-            margin-bottom: 18px;
-            background: #0b3a5b;
-            color: #ffffff !important;
-            text-decoration: none;
-            border-radius: 10px;
-            padding: 10px 14px;
-            font-size: 14px;
-            font-weight: 600;
-        }
-        .summary {
-            font-size: 15px;
-            line-height: 1.82;
-            color: #1f2a37;
-            word-break: break-word;
-            margin-bottom: 8px;
-        }
-        .section-title {
-            margin: 22px 0 12px;
-            font-size: 18px;
-            line-height: 1.4;
-            color: #0b3a5b;
-        }
-        .section-title--category {
-            margin-top: 28px;
-            padding-bottom: 8px;
-            border-bottom: 2px solid #dbe9f5;
-        }
-        .count {
-            font-size: 14px;
-            color: #5b6b7d;
-            font-weight: 400;
-        }
-        .topic-group {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 8px;
-            margin: 4px 0 16px;
-        }
-        .topic-tag {
-            display: inline-block;
-            background: #e8f0f8;
-            color: #0b3a5b;
-            font-size: 13px;
-            line-height: 1.5;
-            padding: 4px 10px;
-            border-radius: 6px;
-            border: 1px solid #c4d8eb;
-            word-break: break-all;
-        }
-        .topic-tag-link {
-            text-decoration: none;
-            color: #0b3a5b !important;
-        }
-        .topic-tag-link:hover {
-            background: #d8e6f4;
-        }
-        .category-intro {
-            margin: -6px 0 14px;
-            font-size: 14px;
-            color: #4a5a6a;
-            line-height: 1.6;
-        }
-        .paper-card {
-            border: 1px solid #e2eaf3;
-            border-radius: 10px;
-            padding: 14px 14px 12px;
-            margin: 0 0 12px;
-            background: #f9fbfe;
-        }
-        .paper-card--highlight {
-            border-left: 4px solid #0b3a5b;
-            background: #f0f6fc;
-        }
-        .paper-title {
-            margin: 0 0 8px;
-            font-size: 16px;
-            line-height: 1.5;
-            color: #12344d;
-        }
-        .paper-title a {
-            color: #12344d !important;
-            text-decoration: none;
-            border-bottom: 1px solid #9fb7cc;
-        }
-        .paper-index {
-            color: #175676;
-            font-weight: 700;
-        }
-        .paper-meta {
-            margin: 0 0 8px;
-            font-size: 13px;
-            color: #5b6b7d;
-            line-height: 1.5;
-        }
-        .paper-authors {
-            font-style: italic;
-        }
-        .paper-affil {
-            color: #7a8fa0;
-        }
-        .paper-keywords {
-            margin: 0 0 8px;
-            line-height: 1.4;
-        }
-        .kw-tag {
-            display: inline-block;
-            font-size: 12px;
-            color: #175676;
-            background: #e4eff8;
-            border-radius: 4px;
-            padding: 2px 6px;
-            margin: 0 4px 4px 0;
-        }
-        .paper-summary {
-            margin: 0;
-            font-size: 14px;
-            line-height: 1.75;
-            color: #2d3a48;
-        }
-        .paper-actions {
-            margin-top: 10px;
-        }
-        .paper-link {
-            display: inline-block;
-            margin-right: 12px;
-            font-size: 13px;
-            color: #0b3a5b !important;
-            text-decoration: none;
-            border-bottom: 1px solid #9fb7cc;
-        }
-        .foot {
-            padding: 12px 24px 18px;
-            border-top: 1px solid #e6edf5;
-            font-size: 12px;
-            color: #5b6b7d;
-        }
-        @media only screen and (max-width: 600px) {
-            .metrics {
-                gap: 10px;
-            }
-            .metric {
-                padding: 8px 10px;
-                min-width: 60px;
-            }
-            .metric-value {
-                font-size: 18px;
-            }
-            .body {
-                padding: 18px 16px 16px;
-            }
-        }
-    </style>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta name="color-scheme" content="light dark"/>
+<meta name="supported-color-schemes" content="light dark"/>
+<title>astroReport {{ report_date }}</title>
+<style>
+body{margin:0;padding:0;background:#F3F6FA;color:#182332;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Segoe UI","Microsoft YaHei",sans-serif;-webkit-text-size-adjust:100%;}
+a{color:#0F4C81;text-decoration:none;}
+.wrap{width:100%;background:#F3F6FA;}
+.shell{max-width:740px;margin:0 auto;background:#FFFFFF;border:1px solid #DDE5EF;border-radius:12px;overflow:hidden;}
+.hero{background:#0B1F3A;background-image:linear-gradient(135deg,#091930 0%,#14365D 100%);color:#FFFFFF;}
+.gold-bar{height:3px;background:#D4A24C;font-size:0;line-height:0;}
+.body-td{padding:22px 24px 18px;}
+.m-cell{background:#F5F8FC;border:1px solid #E1E9F2;border-radius:8px;padding:10px 8px;text-align:center;}
+.m-val{font-size:21px;font-weight:700;color:#0B1F3A;line-height:1.15;}
+.m-lbl{font-size:11px;color:#5B6B7F;margin-top:3px;}
+.cta{display:inline-block;background:#0B1F3A;color:#FFFFFF !important;border-radius:8px;padding:9px 15px;font-size:13px;font-weight:600;text-decoration:none;}
+.summary-box{background:#F7F9FC;border-left:3px solid #0B1F3A;border-radius:0 8px 8px 0;padding:13px 15px;font-size:14px;line-height:1.78;color:#1F2D3D;}
+.sec-h{margin:24px 0 10px;font-size:16px;font-weight:700;color:#0B1F3A;line-height:1.35;}
+.sec-h-sub{font-size:12px;font-weight:400;color:#637388;margin-left:6px;}
+.sec-intro{margin:-4px 0 12px;font-size:13px;color:#5A6B7F;line-height:1.55;}
+.pill{display:inline-block;font-size:12px;padding:3px 9px;border-radius:999px;margin:0 6px 6px 0;text-decoration:none;border:1px solid #D5E0EC;}
+.p-card{border:1px solid #E2E9F2;border-radius:9px;padding:13px 14px 11px;margin:0 0 11px;background:#FCFDFE;}
+.p-card-hl{border:1px solid #E6D8B8;border-left:4px solid #D4A24C;background:#FFFDF8;}
+.p-title{margin:0 0 6px;font-size:15px;line-height:1.45;font-weight:700;color:#0E2A47;}
+.p-title a{color:#0E2A47 !important;text-decoration:none;}
+.p-meta{margin:0 0 5px;font-size:12.5px;color:#526277;line-height:1.5;}
+.p-comment{margin:0 0 7px;font-size:12px;color:#637388;line-height:1.45;}
+.why-box{margin:0 0 8px;padding:6px 10px;background:#FCF5E3;border-radius:6px;font-size:12.5px;color:#6E4705;line-height:1.5;}
+.p-tags{margin:0 0 7px;line-height:1.4;}
+.tag-fac{display:inline-block;font-size:11px;font-weight:600;color:#0B4F6C;background:#E3F2F8;border-radius:4px;padding:2px 6px;margin:0 4px 3px 0;}
+.tag-kw{display:inline-block;font-size:11px;color:#334E68;background:#EDF2F7;border-radius:4px;padding:2px 6px;margin:0 4px 3px 0;}
+.tag-cat{display:inline-block;font-size:10.5px;font-weight:600;color:#486581;background:#E8EEF5;border-radius:4px;padding:1px 5px;vertical-align:middle;margin-right:4px;}
+.p-sum{margin:0;font-size:13.5px;line-height:1.7;color:#263445;}
+.p-act{margin-top:8px;font-size:12px;}
+.p-act a{color:#0F4C81 !important;font-weight:600;margin-right:12px;text-decoration:none;}
+.c-row{padding:8px 0;border-bottom:1px solid #E9EFF6;}
+.c-title{font-size:13.5px;font-weight:600;color:#102A43;line-height:1.42;}
+.c-title a{color:#102A43 !important;text-decoration:none;}
+.c-sum{font-size:12.5px;color:#48596B;line-height:1.55;margin-top:3px;}
+.c-meta{font-size:11.5px;color:#6E7F91;margin-top:2px;}
+.more-bar{padding:9px 12px;margin-top:6px;background:#F4F7FB;border-radius:7px;font-size:12.5px;color:#48596B;}
+.foot{padding:14px 24px 18px;border-top:1px solid #E4ECF4;font-size:12px;color:#637388;line-height:1.6;}
+@media only screen and (max-width:600px){
+.body-td{padding:16px 14px 14px !important;}
+.m-val{font-size:18px !important;}
+.p-title{font-size:14.5px !important;}
+}
+@media (prefers-color-scheme:dark){
+body,.wrap{background:#0D1117 !important;color:#E6EDF3 !important;}
+.shell{background:#161B22 !important;border-color:#30363D !important;}
+.m-cell,.summary-box,.more-bar{background:#1C232D !important;border-color:#30363D !important;color:#D6DFEA !important;}
+.m-val,.sec-h,.p-title,.p-title a,.c-title,.c-title a{color:#E6EDF3 !important;}
+.m-lbl,.sec-h-sub,.sec-intro,.p-meta,.p-comment,.c-meta,.foot{color:#8B949E !important;}
+.p-card{background:#1B222C !important;border-color:#30363D !important;}
+.p-card-hl{background:#211E17 !important;border-color:#6B5324 !important;border-left-color:#D4A24C !important;}
+.why-box{background:#2D2515 !important;color:#F0C975 !important;}
+.p-sum,.c-sum{color:#C9D1D9 !important;}
+.tag-kw,.tag-cat{background:#26303D !important;color:#B9C6D6 !important;}
+.tag-fac{background:#143342 !important;color:#7CCCE8 !important;}
+.c-row,.foot{border-color:#2A323D !important;}
+a,.p-act a{color:#6CB6FF !important;}
+}
+</style>
 </head>
 <body>
-    <div class="wrap">
-        <div class="card">
-            <div class="hero">
-                <div class="tag">astroReport</div>
-                <h1 class="title">每日文献精简日报</h1>
-                <div class="date">{{ report_date }}</div>
-            </div>
-            <div class="body">
-                <div class="metrics">
-                    <div class="metric">
-                        <span class="metric-value">{{ paper_count }}</span>
-                        <span class="metric-label">收录文献</span>
-                    </div>
-                    <div class="metric">
-                        <span class="metric-value">{{ groups|length }}</span>
-                        <span class="metric-label">主题分类</span>
-                    </div>
-                    <div class="metric">
-                        <span class="metric-value">{{ highlights|length }}</span>
-                        <span class="metric-label">今日精选</span>
-                    </div>
-                </div>
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">{{ preheader }}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="wrap" bgcolor="#F3F6FA">
+<tr><td align="center" style="padding:20px 10px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="shell" bgcolor="#FFFFFF" style="max-width:740px;">
+<tr><td class="hero" bgcolor="#0B1F3A" style="padding:22px 24px 18px;">
+  <div style="font-size:11px;letter-spacing:0.12em;text-transform:uppercase;color:#D4A24C;font-weight:700;margin-bottom:6px;">ASTROREPORT · DAILY OBSERVATORY BRIEF</div>
+  <div style="font-size:22px;font-weight:700;line-height:1.3;color:#FFFFFF;margin:0;">每日天体物理文献简报</div>
+  <div style="font-size:13px;color:#C2D4E8;margin-top:6px;">{{ report_date }}{% if is_degraded %} · <span style="color:#F5C97B;">含部分降级条目</span>{% endif %}</div>
+</td></tr>
+<tr><td class="gold-bar" bgcolor="#D4A24C">&nbsp;</td></tr>
+<tr><td class="body-td">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:14px;">
+  <tr>
+    <td width="32%" class="m-cell"><div class="m-val" style="color:#5B3FD9;">{{ focus_count }}</div><div class="m-lbl">核心方向命中</div></td>
+    <td width="2%">&nbsp;</td>
+    <td width="32%" class="m-cell"><div class="m-val">{{ paper_count }}</div><div class="m-lbl">今日新发收录</div></td>
+    <td width="2%">&nbsp;</td>
+    <td width="32%" class="m-cell"><div class="m-val" style="color:#526277;">{{ filtered_replace }}</div><div class="m-lbl">已滤旧文修订</div></td>
+  </tr>
+  </table>
+  {% if ratio_segments %}
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 14px;border-radius:4px;overflow:hidden;">
+  <tr>
+    {% for seg in ratio_segments %}
+    <td width="{{ seg.pct }}%" height="6" bgcolor="{{ seg.color }}" style="font-size:0;line-height:0;" title="{{ seg.label }} {{ seg.count }} 篇">&nbsp;</td>
+    {% endfor %}
+  </tr>
+  </table>
+  {% endif %}
+  <div style="margin-bottom:14px;">
+    <a class="cta" href="{{ report_url }}" target="_blank" rel="noopener noreferrer">查看 GitHub 完整版报告 →</a>
+  </div>
+  <div class="summary-box">{{ global_summary_html }}</div>
 
-                <a class="cta" href="{{ report_url }}" target="_blank" rel="noopener noreferrer">查看完整版报告</a>
+  {% if all_nav_groups %}
+  <div class="sec-h">分类导航</div>
+  <div style="margin-bottom:6px;">
+    {% for g in all_nav_groups %}
+    <a class="pill" href="#{{ g.anchor }}" style="background:{{ g.bg }};color:{{ g.text }} !important;border-color:{{ g.accent }};{% if g.is_focus %}font-weight:600;{% endif %}">{% if g.is_focus %}★ {% endif %}{{ g.label }} {{ g.total_count }}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
 
-                <div class="summary">{{ global_summary_html }}</div>
+  {% if highlights %}
+  <div class="sec-h">今日精选 <span class="sec-h-sub">Top Picks · {{ highlights|length }} 篇</span></div>
+  {% for h in highlights %}
+  <div class="p-card p-card-hl">
+    <div class="p-title"><a href="{{ h.link }}" target="_blank" rel="noopener noreferrer">{{ h.title }}</a></div>
+    {% if h.why_it_matters %}<div class="why-box"><strong>推荐理由：</strong>{{ h.why_it_matters }}</div>{% endif %}
+    <div class="p-meta"><strong>{{ h.first_author }}</strong>{% if h.rest_authors %}, {{ h.rest_authors }}{% endif %}{% if h.affiliation %} &nbsp;|&nbsp; {{ h.affiliation }}{% endif %}</div>
+    <div class="p-comment">Comments（作者备注）: {{ h.comments_display }}</div>
+    {% if h.facilities or h.keywords %}
+    <div class="p-tags">{% for f in h.facilities %}<span class="tag-fac">{{ f }}</span>{% endfor %}{% for kw in h.keywords %}<span class="tag-kw">{{ kw }}</span>{% endfor %}</div>
+    {% endif %}
+    <div class="p-sum">{{ h.summary }}</div>
+    <div class="p-act"><a href="{{ h.link }}" target="_blank" rel="noopener noreferrer">arXiv 原文</a>{% if h.pdf_link %}<a href="{{ h.pdf_link }}" target="_blank" rel="noopener noreferrer">PDF</a>{% endif %}</div>
+  </div>
+  {% endfor %}
+  {% endif %}
 
-                {% if groups %}
-                <h2 class="section-title">分类速览</h2>
-                <div class="topic-group">
-                    {% for g in groups %}
-                    <a class="topic-tag topic-tag-link" href="#cat-{{ loop.index }}">{{ g.label }} <span class="count">{{ g.indices|length }}</span></a>
-                    {% endfor %}
-                </div>
-                {% endif %}
+  {% if focus_groups %}
+  <div class="sec-h" style="border-bottom:2px solid #0B1F3A;padding-bottom:6px;">核心关注方向 <span class="sec-h-sub">深度精读</span></div>
+  {% for g in focus_groups %}
+  <div class="sec-h" id="{{ g.anchor }}" style="margin-top:18px;color:{{ g.text }};">{{ g.label }} <span class="sec-h-sub">{{ g.total_count }} 篇</span></div>
+  {% if g.intro %}<div class="sec-intro">{{ g.intro }}</div>{% endif %}
+  {% for p in g.papers %}
+  <div class="p-card" style="border-left:3px solid {{ g.accent }};">
+    <div class="p-title">{% if p.cat_badge %}<span class="tag-cat">{{ p.cat_badge }}</span>{% endif %}<a href="{{ p.link }}" target="_blank" rel="noopener noreferrer">{{ p.title }}</a></div>
+    <div class="p-meta"><strong>{{ p.first_author }}</strong>{% if p.rest_authors %}, {{ p.rest_authors }}{% endif %}{% if p.affiliation %} &nbsp;|&nbsp; {{ p.affiliation }}{% endif %}</div>
+    <div class="p-comment">Comments（作者备注）: {{ p.comments_display }}</div>
+    {% if p.facilities or p.keywords %}
+    <div class="p-tags">{% for f in p.facilities %}<span class="tag-fac">{{ f }}</span>{% endfor %}{% for kw in p.keywords %}<span class="tag-kw">{{ kw }}</span>{% endfor %}</div>
+    {% endif %}
+    <div class="p-sum">{{ p.summary }}</div>
+    <div class="p-act"><a href="{{ p.link }}" target="_blank" rel="noopener noreferrer">arXiv {{ p.id }}</a>{% if p.pdf_link %}<a href="{{ p.pdf_link }}" target="_blank" rel="noopener noreferrer">PDF</a>{% endif %}</div>
+  </div>
+  {% endfor %}
+  {% endfor %}
+  {% endif %}
 
-                {% if highlights %}
-                <h2 class="section-title">精选亮点</h2>
-                {% for h in highlights %}
-                <article class="paper-card paper-card--highlight">
-                    <h3 class="paper-title">{{ h.title }}</h3>
-                    {% if h.authors or h.affiliation %}
-                    <p class="paper-meta">
-                        {% if h.authors %}<span class="paper-authors">{{ h.authors }}</span>{% endif %}
-                        {% if h.authors and h.affiliation %}&nbsp;|&nbsp;{% endif %}
-                        {% if h.affiliation %}<span class="paper-affil">{{ h.affiliation }}</span>{% endif %}
-                    </p>
-                    {% endif %}
-                    {% if h.keywords %}
-                    <p class="paper-keywords">
-                        {% for kw in h.keywords %}<span class="kw-tag">{{ kw }}</span>{% endfor %}
-                    </p>
-                    {% endif %}
-                    <p class="paper-summary">{{ h.summary }}</p>
-                    <div class="paper-actions">
-                        <a class="paper-link" href="{{ h.link }}" target="_blank" rel="noopener noreferrer">查看原文</a>
-                        {% if h.pdf_link %}<a class="paper-link" href="{{ h.pdf_link }}" target="_blank" rel="noopener noreferrer">PDF</a>{% endif %}
-                    </div>
-                </article>
-                {% endfor %}
-                {% endif %}
+  {% if peripheral_groups %}
+  <div class="sec-h" style="border-bottom:1px solid #D5E0EC;padding-bottom:6px;margin-top:26px;">外围领域与专题速览 <span class="sec-h-sub">紧凑索引</span></div>
+  {% for g in peripheral_groups %}
+  <div class="sec-h" id="{{ g.anchor }}" style="margin-top:16px;font-size:15px;">{{ g.label }} <span class="sec-h-sub">{{ g.total_count }} 篇</span></div>
+  {% if g.intro %}<div class="sec-intro">{{ g.intro }}</div>{% endif %}
+  {% for p in g.papers %}
+  <div class="c-row">
+    <div class="c-title">{% if p.cat_badge %}<span class="tag-cat">{{ p.cat_badge }}</span>{% endif %}<a href="{{ p.link }}" target="_blank" rel="noopener noreferrer">{{ p.title }}</a></div>
+    <div class="c-sum">{{ p.summary }}</div>
+    <div class="c-meta">{{ p.first_author }}{% if p.rest_authors %}, {{ p.rest_authors }}{% endif %}{% if p.comments %} · {{ p.comments }}{% endif %} · <a href="{{ p.link }}" target="_blank" rel="noopener noreferrer">arXiv</a>{% if p.pdf_link %} · <a href="{{ p.pdf_link }}" target="_blank" rel="noopener noreferrer">PDF</a>{% endif %}</div>
+  </div>
+  {% endfor %}
+  {% if g.omitted_count > 0 %}
+  <div class="more-bar">为防止邮箱客户端截断，本组其余 {{ g.omitted_count }} 篇请 <a href="{{ report_url }}" target="_blank" rel="noopener noreferrer">在 GitHub 完整版报告中查看 →</a></div>
+  {% endif %}
+  {% endfor %}
+  {% endif %}
 
-                {% for g in groups %}
-                <h2 class="section-title section-title--category" id="cat-{{ loop.index }}">{{ g.label }} <span class="count">({{ g.indices|length }} 篇)</span></h2>
-                {% if g.intro %}<p class="category-intro">{{ g.intro }}</p>{% endif %}
-                {% for p in g.papers %}
-                <article class="paper-card">
-                    <h3 class="paper-title"><span class="paper-index">{{ loop.index }}.</span> <a href="{{ p.link }}" target="_blank" rel="noopener noreferrer">{{ p.title }}</a></h3>
-                    {% if p.authors or p.affiliation %}
-                    <p class="paper-meta">
-                        {% if p.authors %}<span class="paper-authors">{{ p.authors }}</span>{% endif %}
-                        {% if p.authors and p.affiliation %}&nbsp;|&nbsp;{% endif %}
-                        {% if p.affiliation %}<span class="paper-affil">{{ p.affiliation }}</span>{% endif %}
-                    </p>
-                    {% endif %}
-                    {% if p.keywords %}
-                    <p class="paper-keywords">
-                        {% for kw in p.keywords %}<span class="kw-tag">{{ kw }}</span>{% endfor %}
-                    </p>
-                    {% endif %}
-                    <p class="paper-summary">{{ p.summary }}</p>
-                    <div class="paper-actions">
-                        <a class="paper-link" href="{{ p.link }}" target="_blank" rel="noopener noreferrer">查看原文</a>
-                        {% if p.pdf_link %}<a class="paper-link" href="{{ p.pdf_link }}" target="_blank" rel="noopener noreferrer">PDF</a>{% endif %}
-                    </div>
-                </article>
-                {% endfor %}
-                {% endfor %}
-            </div>
-            <div class="foot">此邮件为自动发送。如有问题，请联系管理员: <a href="mailto:astrocang@gmail.com">astrocang@gmail.com</a>。</div>
-        </div>
-    </div>
+  {% if fallback_papers %}
+  <div class="sec-h" style="border-bottom:1px solid #D5E0EC;padding-bottom:6px;">今日文献列表 <span class="sec-h-sub">降级紧凑展示 · {{ paper_count }} 篇</span></div>
+  {% for p in fallback_papers %}
+  <div class="c-row">
+    <div class="c-title">{% if p.cat_badge %}<span class="tag-cat">{{ p.cat_badge }}</span>{% endif %}<a href="{{ p.link }}" target="_blank" rel="noopener noreferrer">{{ p.title }}</a></div>
+    <div class="c-sum">{{ p.summary }}</div>
+    <div class="c-meta">{{ p.first_author }}{% if p.rest_authors %}, {{ p.rest_authors }}{% endif %} · Comments（作者备注）: {{ p.comments_display }} · <a href="{{ p.link }}" target="_blank" rel="noopener noreferrer">arXiv</a>{% if p.pdf_link %} · <a href="{{ p.pdf_link }}" target="_blank" rel="noopener noreferrer">PDF</a>{% endif %}</div>
+  </div>
+  {% endfor %}
+  {% if fallback_omitted > 0 %}
+  <div class="more-bar">其余 {{ fallback_omitted }} 篇请 <a href="{{ report_url }}" target="_blank" rel="noopener noreferrer">在 GitHub 完整版报告中查看 →</a></div>
+  {% endif %}
+  {% endif %}
+</td></tr>
+<tr><td class="foot">此邮件由 astroReport 自动生成。如遇异常或需调整订阅方向，请联系管理员：<a href="mailto:{{ admin_email }}">{{ admin_email }}</a>。</td></tr>
+</table>
+</td></tr>
+</table>
 </body>
 </html>

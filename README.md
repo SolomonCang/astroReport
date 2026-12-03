@@ -1,118 +1,95 @@
 # astroReport
 
-私人文献推送系统，托管在 GitHub Actions。
+自动化天体物理 arXiv 每日文献简报系统，托管于 GitHub Actions。
 
-## 功能
+## 核心特性
 
-- 每个工作日北京时间 13:20 自动抓取 arXiv 指定子分类的公告（周末不触发）
-- 使用 OpenAI 兼容接口自动生成中文完整报告与精简摘要（支持自定义 endpoint）
-- 完整报告写入仓库，云端保留 15 天（约10个工作日）
-- 每天通过 Resend 邮件发送精简版，含完整版链接与论文链接
+- **零假空报双段式抓取**：每个工作日北京时间 13:20 抓取 [arXiv 官方公告源](https://info.arxiv.org/help/rss.html)（RSS + Atom 双源核验），自动识别并默认过滤旧文修订（`replace` / `replace-cross`），再批量回查 arXiv Atom API 补齐 `Comments`（作者备注/期刊接收状态）、第一作者单位与干净的作者列表。
+- **独立去重账本**：使用 `data/seen_papers.json` 独立维护 30 天（可配）历史去重窗口，与 5 天报告文件自动清理互不干扰。
+- **两级相关性分级与并发总结**：默认调用 OpenAI `gpt-6.1-terra`（兼容任意 OpenAI/DeepSeek 接口），支持 Strict JSON Schema、有界并发、指数退避重试与二分降批容错。核心 8 大方向输出结构化精读 + 仪器实体标签 + 精选推荐理由，外围文献压缩为一句话速览。
+- **三层漏斗「天文观测简报」邮件**：Table 骨架 + 深色模式 + Preheader 预览摘要 + LaTeX/TeX 重音转可读 Unicode + 95 KB 自动安全阀（杜绝 Gmail 102 KB 剪裁），内置空报静默与大面积降级转管理员告警闸门。
+- **差异化 GitHub 归档**：生成结构化 `reports/YYYY-MM-DD.md`（完整版）、`reports/YYYY-MM-DD.digest.md`（精简版）与 `data/latest_report.json`（本地预览快照）。
 
-## 目录
+## 目录结构
 
-- .github/workflows/daily-report.yml: 每日主流程
-- .github/workflows/manual-test-report.yml: 手动邮件测试流程
-- .github/workflows/cleanup-report.yml: 过期清理流程
-- config/config.json: 全局系统配置（arXiv 抓取 + 日报行为）
-- config/focus_area.md: LLM 摘要重点指令
-- scripts/run_daily.py: 主入口
-- scripts/cleanup_reports.py: 清理入口
-- reports/index.json: 报告索引
+- `astroreport/`: 核心领域包（模型、配置、文本清洗、arXiv 客户端、存储、LLM 并发客户端、Prompt、渲染器、投递闸门）
+- `templates/email_digest.html`: 多客户端兼容 HTML 邮件模板
+- `scripts/`: 轻量 CLI 入口（`run_daily.py`、`cleanup_reports.py`、`check_summary.py`、`preview_layout.py`）
+- `config/config.json`: 全局配置（抓取类别、去重/清理天数、LLM 参数、发信闸门）
+- `config/focus_area.md`: 8 大核心研究方向定义（恒星磁场、磁活动、系外行星与恒星活动、DIB、尘埃与消光、复杂有机分子、脉动变星、双星变星）
+- `tests/`: 全量离线单元测试套件（由 `.github/workflows/ci.yml` 自动守护）
+- `.github/workflows/`:
+  - `daily-report.yml`: 工作日定时抓取、总结与推送
+  - `cleanup-report.yml`: 每日过期报告清理
+  - `check-summary.yml`: 独立摘要质量诊断（不发邮件、不改日报）
+  - `manual-test-report.yml`: 手动邮件连通性测试
+  - `ci.yml`: Push / PR 自动运行单元测试
 
-## 1. 配置 GitHub Secrets
+## 1. 配置 GitHub Secrets / Variables
 
-在仓库 Settings > Secrets and variables > Actions 中添加：
+在仓库 `Settings > Secrets and variables > Actions` 中配置：
 
-- OPENAI_PLATFORM: OpenAI Platform API 密钥；日报和摘要检查工作流将其映射为脚本读取的 `OPENAI_API_KEY` 环境变量
-- RESEND_API_KEY
+- **必需 Secrets**：
+  - `OPENAI_PLATFORM`: OpenAI Platform（或兼容服务商）API 密钥，工作流将其映射为 `OPENAI_API_KEY`
+  - `RESEND_API_KEY`: Resend 邮件服务密钥
+- **推荐隐私配置（可选，优先覆盖 `config/config.json`）**：
+  - `REPORT_RECIPIENTS`（Secret）：逗号分隔的收件邮箱列表。配置后可清空 `config/config.json` 中的 `mail_list`，避免在公开仓库暴露邮箱地址。
+  - `ADMIN_EMAIL`（Secret/Variable）：降级告警接收邮箱，未配置时回退至 `config/config.json` 的 `email.admin_email`。
 
-默认模型为 `gpt-6-luna`，服务地址为 `https://api.openai.com/v1`，在 `config/config.json` 的 `openai.model` 和 `openai.api_base` 中修改。本地运行时使用 `OPENAI_API_KEY` 环境变量；日报脚本也支持通过环境变量 `OPENAI_MODEL` 和 `OPENAI_API_BASE` 覆盖配置。旧的 `OPENAI_API_KEY` GitHub Secret 不再用于上述工作流。
+本地运行读取 `OPENAI_API_KEY` / `RESEND_API_KEY`（可用环境变量 `OPENAI_MODEL`、`OPENAI_API_BASE`、`REPORT_RECIPIENTS`、`ADMIN_EMAIL` 覆盖配置）。
 
-发件邮箱通过 `config/config.json` 的 `email.from_email` 配置，当前为 `report@astrocang.com`；收件邮箱通过 `mail_list` 配置。日报和手动邮件测试共用这份配置。
-
-`openai.api_base` / `OPENAI_API_BASE` 示例：
-
-- `https://api.openai.com/v1`
-- `https://your-provider.example.com/v1`
-- `https://your-provider.example.com/v1/chat/completions`
-
-## 2. 修改配置
-
-编辑 `config/config.json`，包含 arXiv 抓取与日报系统的全部设置：
+## 2. 全局配置（`config/config.json`）
 
 ```json
 {
   "arxiv": {
-    "categories": ["astro-ph.EP", "astro-ph.SR"]
+    "categories": ["astro-ph.EP", "astro-ph.SR", "astro-ph.GA"],
+    "include_replace": false,
+    "enrich_metadata": true
   },
   "report": {
-    "dedup_lookback_days": 15,
-    "retention_days": 15
+    "dedup_lookback_days": 30,
+    "retention_days": 5,
+    "seen_ledger_days": 45
+  },
+  "openai": {
+    "model": "gpt-6.1-terra",
+    "api_base": "https://api.openai.com/v1",
+    "batch_size": 12,
+    "max_workers": 3
+  },
+  "email": {
+    "from_email": "report@astrocang.com",
+    "admin_email": "astrocang@gmail.com",
+    "skip_empty": true,
+    "max_fallback_ratio": 0.3
   }
 }
 ```
 
-字段说明：
+关键说明：
+- `arxiv.include_replace`: 设为 `false` 时仅推送当日 `new` 与 `cross`，自动跳过旧文修订（`replace` / `replace-cross`）。
+- `arxiv.enrich_metadata`: 开启后批量回查 arXiv API 补齐 `Comments`、第一作者单位与干净作者名；API 临时波动时自动优雅降级。
+- `report.dedup_lookback_days` / `seen_ledger_days`: 由 `data/seen_papers.json` 独立维护，不受 `retention_days`（默认 5 天）报告清理影响。
+- `email.skip_empty` & `max_fallback_ratio`: 当日 0 篇默认不发信；若 LLM 降级比例超过 30% 或 Phase 2 失败，自动拦截群发并仅向 `admin_email` 发送告警邮件。
 
-- `arxiv.categories`: arXiv 子分类数组
-- `report.dedup_lookback_days`: 与历史日报去重的回看天数（默认15）
-- `report.retention_days`: 报告保留天数，超期后由清理工作流删除（默认15）
+## 3. 本地开发、测试与预览
 
-## 3. 手动测试
+```bash
+# 运行全量单元测试
+python3 -m unittest discover -s tests -v
 
-Daily arXiv Report 手动运行默认启用 `fetch_only`，只检查公告及去重，不写入报告、不调用模型、不发邮件。定时任务在 [arXiv 官方公告 feed](https://info.arxiv.org/help/rss.html) 刷新后运行，以公告日而非投稿时间决定收录。RSS 为空或不可用时查询官方 Atom 公告；两种格式不能确认空结果时，任务失败而不是群发 0 篇日报。独立的 Check Text Summary (No Email) 可检查模型。
+# 仅检查今日 arXiv 公告、过滤 replace 与元数据补全（不调模型、不发邮件）
+python3 -m scripts.run_daily --fetch-only
 
+# 基于最近一次结构化快照生成本地邮件与 Markdown 预览（输出到 tmp/preview/）
+python3 -m scripts.preview_layout
+# 或回退解析任意历史 Markdown 报告
+python3 -m scripts.preview_layout --from-report reports/2026-12-03.md
+```
 
-进入 Actions 页面，手动运行 Manual Email Test。
+## 4. Actions 手动诊断与邮件排查
 
-该流程会直接发送一封测试邮件，用于验证 Resend 密钥、发件邮箱和收件邮箱配置是否可用。
-可填写 `recipient_email`，只向指定邮箱发送测试；留空时发送到配置文件中的整个 `mail_list`。
-
-
-运行成功后会在日志中看到 `manual email test sent`。
-
-运行成功后检查：
-
-- 收件邮箱是否收到测试邮件
-
-若 Resend 域名显示 Failed，检查阿里云 DNS 中下列 `astrocang.com` 记录是否启用，并与 Resend Domains 页面保持一致：
-
-- `resend._domainkey` 的 TXT 记录：使用 Resend 提供的完整 DKIM 公钥。
-- `rsend` 的 CNAME 记录：`rsend-apne1.forge.rmta.net`。
-- `send` 的 CNAME 记录：`send.forge.rmta.net`。
-
-以上是新域名在东京区域生成的配置；新增其他域名时应使用 Resend 为该域名提供的记录。修正或重新启用后，在 Resend 域名详情点击 Restart，等待验证状态变为 Verified。邮件失败不会阻止日报文件生成，因此 Actions 显示成功时仍需检查日志中的 `email_sent`；Resend 返回的错误会显示为工作流警告。
-
-### 独立检查文字总结
-
-在 Actions 手动运行 `Check Text Summary (No Email)`，只使用摘要服务密钥，不发送邮件、不写入正式日报。默认用 4 篇真实论文的英文事实摘录检查摘要忠实度，批大小设为 3，以覆盖跨批次处理；也可选择 `recent_arxiv`，实时获取近期报告对应论文的原始摘要。
-
-运行后下载 `summary-check` 附件，其中包含输入样本、逐篇摘要、全局总结、完整报告、精简报告及结构检查结果。结构检查通过仍需对照原始摘要核对科学结论。模型请求设有 90 秒总时限，服务长时间保活也会触发超时，避免无限等待；失败批次继续使用原始摘要降级。日志使用即时输出，便于区分抓取、摘要和发送阶段。
-
-当前默认使用 OpenAI 官方模型 `gpt-6-luna`，通过 Chat Completions API 生成 JSON 摘要。请求使用 `max_completion_tokens`，并设置 `reasoning_effort: none`，将输出预算用于最终摘要。接口参数依据 [OpenAI 官方文档](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)，模型信息见 [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)。
-
-若最小生成请求也失败，可勾选检查工作流的 `service_probe`，对比当前模型的普通文本和 JSON 请求，单次请求最多等待 30 秒。此模式仅检查服务连通性，通过不代表论文摘要验收通过。
-
-## 4. 摘要重点（config/focus_area.md）
-
-总结脚本会优先读取 `config/focus_area.md`（兼容旧路径 `config/skill.md` 和 `skill.md`），并把内容注入到 LLM 提示词中作为重点方向。
-
-全局总结会结合这些重点方向，并在开头标注相关文献编号，格式示例：`[相关文献编号: 2, 5, 9]`，用于快速定位下方条目。
-
-当前默认重点包含：
-
-- 恒星磁场
-- 磁活动
-- 与以上两者相关的系外行星研究
-
-## 5. 15天自动删除
-
-Cleanup Expired Reports 工作流每天北京时间 10:20 运行一次，删除超过15天的报告（约10个工作日）。
-
-清理脚本优先使用 `expire_at` 判定，若时间字段异常则会回退到 `created_at + 15天`（再回退到 `date + 15天`）进行删除判断。
-
-## 说明
-
-- 收件邮箱通过 `config/config.json` 的 `mail_list` 控制
-- 邮件发送失败不会阻塞报告产出
+- **检查抓取**：手动触发 `Daily arXiv Report`（默认 `fetch_only=true`），零副作用检查公告与去重。
+- **检查文字摘要**：手动触发 `Check Text Summary (No Email)`，使用 `tests/fixtures/summary_papers.json` 或 `recent_arxiv` 样本验证模型输出与邮件渲染，结果上传为 `summary-check` 附件；连通性异常时可勾选 `service_probe`。
+- **检查邮件发送**：手动触发 `Manual Email Test`（底层复用 `python -m astroreport.delivery --test`）。若 Resend 域名异常，请检查阿里云 DNS 中的 `resend._domainkey`（TXT）、`rsend`（CNAME）与 `send`（CNAME）记录并在 Resend 后台点击 Restart 验证。

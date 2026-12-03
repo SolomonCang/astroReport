@@ -39,11 +39,14 @@ jobs:
       - name: Check arXiv announcement (no email or secrets)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.fetch_only }}
         run: python -u -m scripts.run_daily --fetch-only
+
       - name: Generate report and send email
         if: ${{ github.event_name != 'workflow_dispatch' || !inputs.fetch_only }}
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_PLATFORM }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          REPORT_RECIPIENTS: ${{ secrets.REPORT_RECIPIENTS }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           python -u -m scripts.run_daily

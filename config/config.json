@@ -1,17 +1,25 @@
 {
   "arxiv": {
-    "categories": ["astro-ph.EP", "astro-ph.SR", "astro-ph.GA"]
+    "categories": ["astro-ph.EP", "astro-ph.SR", "astro-ph.GA"],
+    "include_replace": false,
+    "enrich_metadata": true
   },
   "report": {
-    "dedup_lookback_days": 15,
-    "retention_days": 5
+    "dedup_lookback_days": 30,
+    "retention_days": 5,
+    "seen_ledger_days": 45
   },
   "openai": {
     "model": "gpt-6.1-terra",
-    "api_base": "https://api.openai.com/v1"
+    "api_base": "https://api.openai.com/v1",
+    "batch_size": 12,
+    "max_workers": 3
   },
   "email": {
-    "from_email": "report@astrocang.com"
+    "from_email": "report@astrocang.com",
+    "admin_email": "astrocang@gmail.com",
+    "skip_empty": true,
+    "max_fallback_ratio": 0.3
   },
   "mail_list": [
     "astrocang@gmail.com",
