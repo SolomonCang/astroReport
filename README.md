@@ -6,7 +6,7 @@
 
 - **零假空报双段式抓取**：每个工作日北京时间 13:20 抓取 [arXiv 官方公告源](https://info.arxiv.org/help/rss.html)（RSS + Atom 双源核验），自动识别并默认过滤旧文修订（`replace` / `replace-cross`），再批量回查 arXiv Atom API 补齐 `Comments`（作者备注/期刊接收状态）、第一作者单位与干净的作者列表。
 - **独立去重账本**：使用 `data/seen_papers.json` 独立维护 30 天（可配）历史去重窗口，与 5 天报告文件自动清理互不干扰。
-- **两级相关性分级与并发总结**：默认调用 OpenAI `gpt-6.1-terra`（兼容任意 OpenAI/DeepSeek 接口），支持 Strict JSON Schema、有界并发、指数退避重试与二分降批容错。核心 8 大方向输出结构化精读 + 仪器实体标签 + 精选推荐理由，外围文献压缩为一句话速览。
+- **两级相关性分级与并发总结**：默认调用 OpenAI `gpt-6.1-terra`，失败时自动尝试 DeepSeek，支持 Strict JSON Schema、有界并发、指数退避重试与二分降批容错。核心 8 大方向输出结构化精读 + 仪器实体标签 + 精选推荐理由，外围文献压缩为一句话速览。
 - **三层漏斗「天文观测简报」邮件**：Table 骨架 + 深色模式 + Preheader 预览摘要 + LaTeX/TeX 重音转可读 Unicode + 95 KB 自动安全阀（杜绝 Gmail 102 KB 剪裁），内置空报静默与大面积降级转管理员告警闸门。
 - **差异化 GitHub 归档**：生成结构化 `reports/YYYY-MM-DD.md`（完整版）、`reports/YYYY-MM-DD.digest.md`（精简版）与 `data/latest_report.json`（本地预览快照）。
 
@@ -31,12 +31,13 @@
 
 - **必需 Secrets**：
   - `OPENAI_PLATFORM`: OpenAI Platform（或兼容服务商）API 密钥，工作流将其映射为 `OPENAI_API_KEY`
+  - `DEEPSEEK_API_KEY`（启用备用模型时配置）：DeepSeek 平台密钥。OpenAI 额度耗尽后，本次运行的后续批次和全局导读使用 `deepseek-flash`，下次运行重新优先尝试 OpenAI。
   - `RESEND_API_KEY`: Resend 邮件服务密钥
 - **推荐隐私配置（可选，优先覆盖 `config/config.json`）**：
   - `REPORT_RECIPIENTS`（Secret）：逗号分隔的收件邮箱列表。配置后可清空 `config/config.json` 中的 `mail_list`，避免在公开仓库暴露邮箱地址。
   - `ADMIN_EMAIL`（Secret/Variable）：降级告警接收邮箱，未配置时回退至 `config/config.json` 的 `email.admin_email`。
 
-本地运行读取 `OPENAI_API_KEY` / `RESEND_API_KEY`（可用环境变量 `OPENAI_MODEL`、`OPENAI_API_BASE`、`REPORT_RECIPIENTS`、`ADMIN_EMAIL` 覆盖配置）。
+本地运行读取 `OPENAI_API_KEY`、`DEEPSEEK_API_KEY` 和 `RESEND_API_KEY`（可用环境变量 `OPENAI_MODEL`、`OPENAI_API_BASE`、`REPORT_RECIPIENTS`、`ADMIN_EMAIL` 覆盖配置）。
 
 ## 2. 全局配置（`config/config.json`）
 

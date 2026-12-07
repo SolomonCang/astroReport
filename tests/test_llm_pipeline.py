@@ -57,6 +57,7 @@ class LlmAndPipelineTests(unittest.TestCase):
                 [self.paper],
                 model="gpt-6.1-terra",
                 api_key="fake-key",
+                deepseek_key="backup",
                 api_base="https://api.openai.com/v1",
                 focus_text="恒星磁场",
             )
@@ -77,6 +78,30 @@ class LlmAndPipelineTests(unittest.TestCase):
             self.assertNotIn("temperature", payload)
             self.assertNotIn("max_tokens", payload)
             self.assertNotIn("fake-key", " ".join(call.args[0]))
+
+    def test_deepseek_takes_over_when_quota_expires_in_either_phase(self):
+        phase1 = llm_response({"items": [{"id": self.paper.id, "summary": "逐篇摘要"}]})
+        phase2 = llm_response({"global_summary": "全局导读"})
+        quota_error = RuntimeError("HTTP 429 (insufficient_quota)")
+        for primary_key, replies, expected_keys in [
+            ("primary", [quota_error, phase1, phase2], ["primary", "backup", "backup"]),
+            ("primary", [phase1, quota_error, phase2], ["primary", "primary", "backup"]),
+            ("", [phase1, phase2], ["backup", "backup"]),
+        ]:
+            with self.subTest(expected_keys=expected_keys), patch.object(
+                llm, "_call_api", side_effect=replies
+            ) as call:
+                result = llm.summarize_papers(
+                    [self.paper], model="primary-model", api_key=primary_key,
+                    deepseek_key="backup", api_base="https://api.openai.com/v1",
+                )
+                self.assertEqual(result.fallback_ids, [])
+                self.assertEqual(result.global_summary, "全局导读")
+                self.assertEqual([c.args[1] for c in call.call_args_list], expected_keys)
+                for c in call.call_args_list:
+                    if c.args[1] == "backup":
+                        self.assertEqual(c.args[0], llm.DEEPSEEK_URL)
+                        self.assertEqual(c.args[2]["model"], llm.DEEPSEEK_MODEL)
 
     def test_deepseek_downgrades_schema_and_sets_thinking_disabled(self):
         payload = {"model": "deepseek-chat", "response_format": {"type": "json_schema", "json_schema": {}}}
@@ -110,7 +135,7 @@ class LlmAndPipelineTests(unittest.TestCase):
 
         with patch.object(llm, "_summarize_single_batch", side_effect=fake_single_batch):
             items = llm._summarize_batch_with_split(
-                [p1, p2], 1, url="https://example.com", model="m", api_key="k", focus_text=""
+                [p1, p2], 1, request=llm_response, focus_text=""
             )
         by_id = {x.id: x for x in items}
         self.assertFalse(by_id["2612.00001"].is_fallback)

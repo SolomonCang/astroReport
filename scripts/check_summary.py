@@ -155,8 +155,10 @@ def main() -> int:
     output.mkdir(parents=True, exist_ok=True)
     cfg = load_config().openai
     key = os.environ.get("OPENAI_API_KEY", "").strip()
-    if not key:
-        raise SystemExit("OPENAI_API_KEY is required")
+    deepseek_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    if not key and (args.service_probe or not deepseek_key):
+        raise SystemExit("The service probe requires OPENAI_API_KEY" if args.service_probe
+                         else "OPENAI_API_KEY or DEEPSEEK_API_KEY is required")
 
     check: dict = {
         "model": cfg.model,
@@ -190,53 +192,54 @@ def main() -> int:
     started = time.monotonic()
 
     try:
-        print("[1/3] Checking production model credentials", flush=True)
-        chat_url = summarizer.build_chat_url(cfg.api_base)
-        catalog_url = chat_url.removesuffix("/chat/completions") + "/models"
-        request = urllib.request.Request(catalog_url, headers={"Authorization": f"Bearer {key}"})
-        with deadline(30):
-            with urllib.request.urlopen(request, timeout=25) as response:
-                catalog = json.load(response)
-        check["available_models"] = [item["id"] for item in catalog.get("data", [])]
-        print("Available models: " + json.dumps(check["available_models"]), flush=True)
-
-        if urllib.parse.urlsplit(cfg.api_base).hostname == "api.deepseek.com":
-            balance_request = urllib.request.Request(
-                "https://api.deepseek.com/user/balance",
-                headers={"Authorization": f"Bearer {key}"},
-            )
+        if args.service_probe or not deepseek_key:
+            print("[1/3] Checking production model credentials", flush=True)
+            chat_url = summarizer.build_chat_url(cfg.api_base)
+            catalog_url = chat_url.removesuffix("/chat/completions") + "/models"
+            request = urllib.request.Request(catalog_url, headers={"Authorization": f"Bearer {key}"})
             with deadline(30):
-                with urllib.request.urlopen(balance_request, timeout=25) as response:
-                    check["account_available"] = json.load(response).get("is_available")
-            if check["account_available"] is False:
-                raise ValueError("DeepSeek reports insufficient available balance for API calls")
+                with urllib.request.urlopen(request, timeout=25) as response:
+                    catalog = json.load(response)
+            check["available_models"] = [item["id"] for item in catalog.get("data", [])]
+            print("Available models: " + json.dumps(check["available_models"]), flush=True)
 
-        if args.service_probe:
-            check["stage"] = "service_probes"
-            summarizer._call_api = original_call
-            check["probes"] = service_probes(chat_url, key, cfg.model)
-            check["passed"] = any(item["passed"] for item in check["probes"])
-            check["stage"] = "complete"
-            return 0 if check["passed"] else 1
+            if urllib.parse.urlsplit(cfg.api_base).hostname == "api.deepseek.com":
+                balance_request = urllib.request.Request(
+                    "https://api.deepseek.com/user/balance",
+                    headers={"Authorization": f"Bearer {key}"},
+                )
+                with deadline(30):
+                    with urllib.request.urlopen(balance_request, timeout=25) as response:
+                        check["account_available"] = json.load(response).get("is_available")
+                if check["account_available"] is False:
+                    raise ValueError("DeepSeek reports insufficient available balance for API calls")
 
-        if cfg.model not in check["available_models"]:
-            raise ValueError("Configured model is absent from the provider model catalog")
+            if args.service_probe:
+                check["stage"] = "service_probes"
+                summarizer._call_api = original_call
+                check["probes"] = service_probes(chat_url, key, cfg.model)
+                check["passed"] = any(item["passed"] for item in check["probes"])
+                check["stage"] = "complete"
+                return 0 if check["passed"] else 1
 
-        check["stage"] = "completion_probe"
-        with deadline(120):
-            response = instrumented_call(
-                chat_url,
-                key,
-                {
-                    "model": cfg.model,
-                    "max_tokens": 256,
-                    "response_format": {"type": "json_object"},
-                    "messages": [{"role": "user", "content": 'Return JSON only: {"status":"ok"}'}],
-                },
-            )
-        health = json.loads(response["choices"][0]["message"]["content"])
-        if health.get("status") != "ok":
-            raise ValueError("Model health response failed validation")
+            if cfg.model not in check["available_models"]:
+                raise ValueError("Configured model is absent from the provider model catalog")
+
+            check["stage"] = "completion_probe"
+            with deadline(120):
+                response = instrumented_call(
+                    chat_url,
+                    key,
+                    {
+                        "model": cfg.model,
+                        "max_tokens": 256,
+                        "response_format": {"type": "json_object"},
+                        "messages": [{"role": "user", "content": 'Return JSON only: {"status":"ok"}'}],
+                    },
+                )
+            health = json.loads(response["choices"][0]["message"]["content"])
+            if health.get("status") != "ok":
+                raise ValueError("Model health response failed validation")
 
         check["stage"] = "input_fetch"
         print("[2/3] Loading paper inputs", flush=True)
@@ -265,6 +268,7 @@ def main() -> int:
                 papers=papers,
                 model=cfg.model,
                 api_key=key,
+                deepseek_key=deepseek_key,
                 api_base=cfg.api_base,
                 focus_text=focus_text,
                 batch_size=args.batch_size,
@@ -341,7 +345,11 @@ def main() -> int:
         )
         check["stage"] = "complete"
     except (Exception, DiagnosticTimeout) as exc:
-        check["error"] = f"{type(exc).__name__}: {str(exc).replace(key, '[redacted]')}"
+        message = str(exc)
+        for secret in (key, deepseek_key):
+            if secret:
+                message = message.replace(secret, "[redacted]")
+        check["error"] = f"{type(exc).__name__}: {message}"
         print(check["error"], flush=True)
     finally:
         check["seconds"] = round(time.monotonic() - started, 2)

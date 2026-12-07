@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from threading import Event
 import time
 import urllib.error
 import urllib.parse
@@ -40,7 +41,10 @@ REQUEST_TIMEOUT_SECONDS = 90
 MAX_RETRIES = 2
 RETRY_BASE_DELAY = 1.5
 
-_NON_RETRYABLE_HTTP_RE = re.compile(r"\bHTTP (401|403|404)\b")
+_NON_RETRYABLE_HTTP_RE = re.compile(r"\bHTTP (401|402|403|404)\b|\b(insufficient_quota|billing_hard_limit_reached)\b")
+DEEPSEEK_MODEL = "deepseek-flash"
+DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
+JsonRequest = Callable[[dict[str, Any]], dict[str, Any]]
 
 
 @dataclass
@@ -150,9 +154,10 @@ def _request_worker() -> None:
 
 def _log_error(msg: str) -> None:
     safe = msg
-    key = os.environ.get("OPENAI_API_KEY")
-    if key:
-        safe = safe.replace(key, "[redacted]")
+    for name in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY"):
+        key = os.environ.get(name)
+        if key:
+            safe = safe.replace(key, "[redacted]")
     print(f"      摘要诊断: {safe.splitlines()[0][:250]}")
     try:
         with open("summarize_openai_error.log", "a", encoding="utf-8") as f:
@@ -299,13 +304,10 @@ def _summarize_single_batch(
     papers_batch: list[Paper],
     batch_start_index: int,
     *,
-    url: str,
-    model: str,
-    api_key: str,
+    request: JsonRequest,
     focus_text: str,
 ) -> list[PaperSummary]:
     payload: dict[str, Any] = {
-        "model": model,
         "temperature": 0.3,
         "max_tokens": 8192,
         "response_format": {
@@ -314,7 +316,7 @@ def _summarize_single_batch(
         },
         "messages": build_phase1_messages(papers_batch, batch_start_index, focus_text),
     }
-    parsed = _call_json_with_retry(url, api_key, payload)
+    parsed = request(payload)
 
     raw_items = parsed.get("items", [])
     items_by_id: dict[str, dict[str, Any]] = {}
@@ -370,9 +372,7 @@ def _summarize_batch_with_split(
     papers_batch: list[Paper],
     batch_start_index: int,
     *,
-    url: str,
-    model: str,
-    api_key: str,
+    request: JsonRequest,
     focus_text: str,
 ) -> list[PaperSummary]:
     """单批失败时自动二分拆小重试，将异常影响收缩至单篇。"""
@@ -380,9 +380,7 @@ def _summarize_batch_with_split(
         return _summarize_single_batch(
             papers_batch,
             batch_start_index,
-            url=url,
-            model=model,
-            api_key=api_key,
+            request=request,
             focus_text=focus_text,
         )
     except Exception as exc:
@@ -400,17 +398,13 @@ def _summarize_batch_with_split(
         left = _summarize_batch_with_split(
             papers_batch[:mid],
             batch_start_index,
-            url=url,
-            model=model,
-            api_key=api_key,
+            request=request,
             focus_text=focus_text,
         )
         right = _summarize_batch_with_split(
             papers_batch[mid:],
             batch_start_index + mid,
-            url=url,
-            model=model,
-            api_key=api_key,
+            request=request,
             focus_text=focus_text,
         )
         return left + right
@@ -420,13 +414,10 @@ def _summarize_global_and_groups(
     papers: list[Paper],
     summaries_by_id: dict[str, PaperSummary],
     *,
-    url: str,
-    model: str,
-    api_key: str,
+    request: JsonRequest,
     focus_text: str,
 ) -> tuple[str, list[HighlightItem], list[TopicGroup]]:
     payload: dict[str, Any] = {
-        "model": model,
         "temperature": 0.3,
         "max_tokens": 8192,
         "response_format": {
@@ -435,7 +426,7 @@ def _summarize_global_and_groups(
         },
         "messages": build_phase2_messages(papers, summaries_by_id, focus_text),
     }
-    parsed = _call_json_with_retry(url, api_key, payload)
+    parsed = request(payload)
 
     global_summary = str(parsed.get("global_summary", "")).strip()
     if not global_summary:
@@ -513,6 +504,7 @@ def summarize_papers(
     model: str,
     api_key: str,
     api_base: str | None = None,
+    deepseek_key: str = "",
     focus_text: str = "",
     batch_size: int = BATCH_SIZE,
     max_workers: int = MAX_WORKERS,
@@ -529,13 +521,26 @@ def summarize_papers(
             fallback_ids=[],
         )
 
-    if not api_key:
+    if not api_key and not deepseek_key:
         return build_fallback_result(
             papers,
             global_summary="API Key 缺失或错误，未能加载 LLM，以下为基础降级摘要。",
         )
 
-    url = build_chat_url(api_base)
+    url = build_chat_url(api_base) if api_key else ""
+    primary_unavailable = Event()
+
+    def request(payload: dict[str, Any]) -> dict[str, Any]:
+        if api_key and not primary_unavailable.is_set():
+            try:
+                return _call_json_with_retry(url, api_key, {**payload, "model": model})
+            except Exception as exc:
+                if not deepseek_key:
+                    raise
+                if _NON_RETRYABLE_HTTP_RE.search(str(exc)):
+                    primary_unavailable.set()
+                print(f"      主模型 {model} 调用失败，切换到 DeepSeek ({type(exc).__name__})")
+        return _call_json_with_retry(DEEPSEEK_URL, deepseek_key, {**payload, "model": DEEPSEEK_MODEL})
 
     # ── Phase 1: 有界并发批处理 ──────────────────────────────────────
     batches: list[tuple[int, int, list[Paper]]] = []
@@ -558,9 +563,7 @@ def summarize_papers(
         items = _summarize_batch_with_split(
             chunk,
             start_idx,
-            url=url,
-            model=model,
-            api_key=api_key,
+            request=request,
             focus_text=focus_text,
         )
         return batch_no, items
@@ -592,9 +595,7 @@ def summarize_papers(
         global_summary, highlights, groups = _summarize_global_and_groups(
             papers,
             summaries_by_id,
-            url=url,
-            model=model,
-            api_key=api_key,
+            request=request,
             focus_text=focus_text,
         )
         phase2_fallback = False

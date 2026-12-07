@@ -43,6 +43,7 @@ jobs:
       - name: Generate report and send email
         if: ${{ github.event_name != 'workflow_dispatch' || !inputs.fetch_only }}
         env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_PLATFORM }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           REPORT_RECIPIENTS: ${{ secrets.REPORT_RECIPIENTS }}

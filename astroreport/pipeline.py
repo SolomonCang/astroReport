@@ -216,8 +216,9 @@ def run_daily_pipeline(
         return 0
 
     openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+    deepseek_key = os.getenv("DEEPSEEK_API_KEY", "").strip()
     resend_api_key = os.getenv("RESEND_API_KEY", "").strip()
-    print(f"      凭据状态: LLM={'已配置' if openai_key else '缺失'}, Resend={'已配置' if resend_api_key else '缺失'}")
+    print(f"      凭据状态: LLM={'已配置' if openai_key or deepseek_key else '缺失'}, Resend={'已配置' if resend_api_key else '缺失'}")
 
     repository = os.getenv("GITHUB_REPOSITORY", "").strip()
     base_blob = f"https://github.com/{repository}/blob/main" if repository else "https://github.com"
@@ -234,6 +235,7 @@ def run_daily_pipeline(
         papers=papers,
         model=cfg.openai.model,
         api_key=openai_key,
+        deepseek_key=deepseek_key,
         api_base=cfg.openai.api_base,
         focus_text=focus_text,
         batch_size=cfg.openai.batch_size,
