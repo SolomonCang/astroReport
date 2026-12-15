@@ -1,14 +1,14 @@
 {
-  "report_date": "2026-12-14",
-  "fetched_papers": 79,
-  "filtered_replace": 22,
+  "report_date": "2026-12-15",
+  "fetched_papers": 0,
+  "filtered_replace": 0,
   "removed_duplicates": 0,
   "dedup_lookback_days": 30,
-  "papers": 57,
-  "focus_papers": 7,
-  "fallback_papers": 2,
+  "papers": 0,
+  "focus_papers": 0,
+  "fallback_papers": 0,
   "phase2_fallback": false,
-  "email_sent": true,
-  "email_status": "sent",
-  "generated_at": "2026-12-14T05:31:30.860303+00:00"
+  "email_sent": false,
+  "email_status": "skipped_empty",
+  "generated_at": "2026-12-15T05:30:23.804358+00:00"
 }
