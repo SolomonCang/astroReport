@@ -1,5 +1,5 @@
 {
-  "report_date": "2026-12-18",
+  "report_date": "2026-12-21",
   "fetched_papers": 0,
   "filtered_replace": 0,
   "removed_duplicates": 0,
@@ -10,5 +10,5 @@
   "phase2_fallback": false,
   "email_sent": false,
   "email_status": "skipped_empty",
-  "generated_at": "2026-12-18T05:23:42.076707+00:00"
+  "generated_at": "2026-12-21T05:26:23.732286+00:00"
 }
