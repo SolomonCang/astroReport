@@ -1,13 +1,13 @@
 {
-  "report_date": "2026-12-21",
-  "report_url": "https://github.com/SolomonCang/astroReport/blob/main/reports/2026-12-21.md",
+  "report_date": "2026-12-22",
+  "report_url": "https://github.com/SolomonCang/astroReport/blob/main/reports/2026-12-22.md",
   "global_summary": "今日没有匹配的新文献。",
   "papers": [],
   "summaries": {},
   "groups": [],
   "highlights": [],
   "stats": {
-    "report_date": "2026-12-21",
+    "report_date": "2026-12-22",
     "fetched_papers": 0,
     "filtered_replace": 0,
     "removed_duplicates": 0,
@@ -18,7 +18,7 @@
     "phase2_fallback": false,
     "email_sent": false,
     "email_status": "skipped_empty",
-    "generated_at": "2026-12-21T05:26:23.732286+00:00"
+    "generated_at": "2026-12-22T05:25:46.453901+00:00"
   },
-  "generated_at": "2026-12-21T05:26:23.732286+00:00"
+  "generated_at": "2026-12-22T05:25:46.453901+00:00"
 }
