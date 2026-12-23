@@ -1,7 +1,8 @@
 """覆盖相互独立的定时运行，无需实际请求 arXiv、模型或邮件服务。"""
 
-from contextlib import chdir
+from contextlib import chdir, redirect_stdout
 import datetime as dt
+import io
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,9 @@ READY = FetchResult([PAPER], raw_count=1, source="list")
 
 class ScheduledReportTests(unittest.TestCase):
     def setUp(self):
+        # 拦截模拟场景中的 ::error:: 和 ::warning::，避免被 Actions 当成真实告警。
+        self.log = io.StringIO()
+        self.enterContext(redirect_stdout(self.log))
         self.enterContext(chdir(self.enterContext(tempfile.TemporaryDirectory())))
         self.enterContext(patch.dict(os.environ, {"RESEND_API_KEY": "test", "ADMIN_EMAIL": "a@example.org"}))
         self.fetch = self.enterContext(patch.object(pipeline, "fetch_announcement_papers"))
@@ -87,17 +91,22 @@ class ScheduledReportTests(unittest.TestCase):
         self.mail.return_value = DeliveryOutcome(False, "failed")
         self.assertNotEqual(self.check_at(13), 0)
         self.alert.assert_not_called()
+        self.assertIn("::error::", self.log.getvalue())
         self.assertFalse(Path("data/seen_papers.json").exists())
 
     def test_final_failure_alerts_without_writing_or_summarizing(self):
         for result in (EMPTY, REVISIONS, RuntimeError("stale listing")):
             with self.subTest(result=result):
                 self.alert.reset_mock()
+                self.log.seek(0)
+                self.log.truncate()
                 self.fetch.side_effect = [result] * 3
                 for hour in (8, 10):
                     self.assertEqual(self.check_at(hour), 0)
                     self.alert.assert_not_called()
                 self.assertNotEqual(self.check_at(13), 0)
+                self.assertEqual(self.log.getvalue().count("::warning::"), 2)
+                self.assertEqual(self.log.getvalue().count("::error::"), 1)
                 self.alert.assert_called_once()
                 self.assertEqual(self.alert.call_args.kwargs["announcement_date"], DAY)
                 self.assertEqual(list(Path.cwd().iterdir()), [])
