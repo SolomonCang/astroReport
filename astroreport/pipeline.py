@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import datetime as dt
 import os
-from zoneinfo import ZoneInfo
 
-from astroreport.arxiv_client import fetch_announcement_papers
+from astroreport.arxiv_client import ARXIV_TZ, fetch_announcement_papers
 from astroreport.config import DEFAULT_CONFIG_PATH, load_config, load_focus_area_text
-from astroreport.delivery import deliver_daily_email
+from astroreport.delivery import deliver_daily_email, deliver_fetch_alert
 from astroreport.llm_client import summarize_papers
 from astroreport.models import (
     FOCUS_AREAS,
@@ -26,6 +25,7 @@ from astroreport.storage import (
     DEFAULT_SNAPSHOT_PATH,
     DEFAULT_STATUS_PATH,
     filter_duplicate_papers,
+    has_sent_report,
     load_index,
     load_seen_papers,
     save_daily_snapshot,
@@ -37,7 +37,6 @@ from astroreport.storage import (
     upsert_index_entry,
 )
 
-SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 _RELEVANCE_RANK = {"high": 0, "medium": 1, "low": 2}
 
 
@@ -166,6 +165,7 @@ def finalize_highlights(
 def run_daily_pipeline(
     *,
     fetch_only: bool = False,
+    scheduled: str | None = None,
     config_path: str = DEFAULT_CONFIG_PATH,
     index_path: str = DEFAULT_INDEX_PATH,
     seen_path: str = DEFAULT_SEEN_PATH,
@@ -174,9 +174,12 @@ def run_daily_pipeline(
     now_utc: dt.datetime | None = None,
 ) -> int:
     current_utc = now_utc or dt.datetime.now(dt.timezone.utc)
-    shanghai_now = current_utc.astimezone(SHANGHAI_TZ)
-    report_date = shanghai_now.strftime("%Y-%m-%d")
+    # 与公告源使用同一天，避免午夜后延迟执行的任务占用次日投递记录。
+    report_date = current_utc.astimezone(ARXIV_TZ).date().isoformat()
     print(f"[1/7] 初始化  报告日期={report_date}")
+    if scheduled and not fetch_only and has_sent_report(status_path, report_date):
+        print("      本公告日已群发，跳过定时重试")
+        return 0
 
     cfg = load_config(config_path)
     print(
@@ -184,15 +187,34 @@ def run_daily_pipeline(
         f"include_replace={cfg.arxiv.include_replace}"
     )
 
+    def defer_or_alert(reason: str) -> int:
+        # 由独立的 cron 触发重试，等待期间不占用 runner，也不发布空报告。
+        if scheduled != "final":
+            print(f"::warning::{reason}，等待下次定时检查")
+            return 0
+        outcome = deliver_fetch_alert(
+            announcement_date=report_date,
+            reason=reason,
+            email_cfg=cfg.email,
+            resend_api_key=os.getenv("RESEND_API_KEY", "").strip(),
+        )
+        print(f"::error::{reason}，本日定时检查结束，管理员告警状态={outcome.status}")
+        return 1
+
     print(f"[2/7] 拉取 arXiv 官方公告  categories={cfg.arxiv.categories}")
-    fetch_result = fetch_announcement_papers(
-        categories=cfg.arxiv.categories,
-        now=current_utc,
-        include_replace=cfg.arxiv.include_replace,
-        enrich_metadata=cfg.arxiv.enrich_metadata,
-    )
+    try:
+        fetch_result = fetch_announcement_papers(
+            categories=cfg.arxiv.categories,
+            now=current_utc,
+            include_replace=cfg.arxiv.include_replace,
+            enrich_metadata=cfg.arxiv.enrich_metadata,
+        )
+    except RuntimeError as err:
+        if fetch_only or not scheduled:
+            raise
+        return defer_or_alert(str(err))
     print(
-        f"      原始公告 {fetch_result.raw_count} 篇，过滤 replace {fetch_result.filtered_replace_count} 篇，"
+        f"      来源={fetch_result.source}，原始公告 {fetch_result.raw_count} 篇，过滤 replace {fetch_result.filtered_replace_count} 篇，"
         f"进入去重 {len(fetch_result.papers)} 篇"
     )
 
@@ -214,6 +236,13 @@ def run_daily_pipeline(
             f"affiliation={with_affil}/{len(papers)}）：未调用模型、未写日报、未发邮件"
         )
         return 0
+
+    if scheduled and not papers:
+        return defer_or_alert(
+            f"{report_date} 没有可投递的新论文（来源 {fetch_result.source}，"
+            f"原始 {fetch_result.raw_count}，修订 {fetch_result.filtered_replace_count}，"
+            f"重复 {removed_duplicates}）"
+        )
 
     openai_key = os.getenv("OPENAI_API_KEY", "").strip()
     deepseek_key = os.getenv("DEEPSEEK_API_KEY", "").strip()
@@ -308,14 +337,6 @@ def run_daily_pipeline(
     upsert_index_entry(index, report_entry)
     save_index(index_path, index)
 
-    updated_seen = update_seen_papers(
-        seen_map,
-        ordered_papers,
-        report_date=report_date,
-        ledger_retention_days=cfg.report.seen_ledger_days,
-    )
-    save_seen_papers(seen_path, updated_seen)
-
     print(f"[6/7] 渲染邮件并执行投递闸门  收件人数={len(cfg.email.recipients)}")
     email_html = render_digest_html(report, admin_email=cfg.email.admin_email)
     email_size_kb = len(email_html.encode("utf-8")) / 1024
@@ -326,9 +347,18 @@ def run_daily_pipeline(
         html_body=email_html,
         email_cfg=cfg.email,
         resend_api_key=resend_api_key,
+        scheduled=bool(scheduled),
     )
     report.stats.email_sent = delivery_outcome.sent
     report.stats.email_status = delivery_outcome.status
+    if delivery_outcome.status == "sent":
+        updated_seen = update_seen_papers(
+            seen_map,
+            ordered_papers,
+            report_date=report_date,
+            ledger_retention_days=cfg.report.seen_ledger_days,
+        )
+        save_seen_papers(seen_path, updated_seen)
     save_daily_snapshot(snapshot_path, report)
     save_json(status_path, report.stats.to_dict())
 
@@ -338,4 +368,9 @@ def run_daily_pipeline(
     print(f"      removed_duplicates={stats.removed_duplicates}")
     print(f"      papers={stats.papers} (focus={stats.focus_papers}, fallback={stats.fallback_papers})")
     print(f"      email_sent={stats.email_sent} ({stats.email_status})")
+    if scheduled and stats.email_status != "sent":
+        if scheduled == "final":
+            print(f"::error::{report_date} 日报最终未群发，投递状态={stats.email_status}")
+            return 1
+        print(f"::warning::{report_date} 尚未群发，等待下次定时检查")
     return 0

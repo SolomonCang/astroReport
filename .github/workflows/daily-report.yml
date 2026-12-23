@@ -2,8 +2,9 @@ name: Daily arXiv Report
 
 on:
   schedule:
-    # The official arXiv news feeds refresh by 05:00 UTC (13:00 Beijing).
-    - cron: "20 5 * * 1-5"
+    # Beijing 16:00, 18:00 and 21:00. Completed reports skip later checks.
+    - cron: "0 8,10 * * 1-5"
+    - cron: "0 13 * * 1-5"
   workflow_dispatch:
     inputs:
       fetch_only:
@@ -25,6 +26,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Read the current delivery record even if this run waited in the queue.
+          ref: ${{ github.ref }}
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -41,27 +45,33 @@ jobs:
         run: python -u -m scripts.run_daily --fetch-only
 
       - name: Generate report and send email
+        id: report
         if: ${{ github.event_name != 'workflow_dispatch' || !inputs.fetch_only }}
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_PLATFORM }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           REPORT_RECIPIENTS: ${{ secrets.REPORT_RECIPIENTS }}
-          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL || vars.ADMIN_EMAIL }}
+          SCHEDULE: ${{ github.event.schedule }}
         run: |
-          python -u -m scripts.run_daily
+          case "$SCHEDULE" in
+            "") python -u -m scripts.run_daily ;;
+            "0 13 * * 1-5") python -u -m scripts.run_daily --scheduled final ;;
+            *) python -u -m scripts.run_daily --scheduled regular ;;
+          esac
 
       - name: Commit and push artifacts
-        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.fetch_only }}
+        if: ${{ !cancelled() && (steps.report.outcome == 'success' || steps.report.outcome == 'failure') }}
         run: |
+          # last_run.json is written last. Keep completed reports even if final delivery failed.
+          if git diff --quiet -- data/last_run.json; then
+            echo "No completed report to archive"
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add reports data
-          if git diff --cached --quiet; then
-            echo "No changes to commit"
-            exit 0
-          fi
           git commit -m "chore: daily astro report [skip ci]"
           git pull --rebase -X theirs origin main
           git push

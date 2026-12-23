@@ -10,6 +10,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
 
+from astroreport.listing import parse_listing
 from astroreport.models import FetchResult, Paper
 from astroreport.text_clean import (
     ARXIV_ID_RE,
@@ -23,6 +24,7 @@ from astroreport.text_clean import (
 
 ARXIV_API = "https://export.arxiv.org/api/query"
 ARXIV_NEWS = "https://rss.arxiv.org/{format}/{categories}"
+ARXIV_LIST = "https://arxiv.org/list/{category}/new?show=2000"
 ARXIV_TZ = ZoneInfo("America/New_York")
 USER_AGENT = "astroReportBot/2.0 (contact: report@astrocang.com)"
 
@@ -65,9 +67,8 @@ def _find_local_text(elem: ET.Element, local_name: str) -> str:
     return ""
 
 
-def _request_xml(url: str, *, timeout: int = 45, attempts: int = 3) -> ET.Element:
+def _request_bytes(url: str, *, timeout: int = 45, attempts: int = 3) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    content = b""
     last_error: Exception | None = None
     display_url = url if len(url) <= 120 else url[:117] + "..."
     for attempt in range(attempts):
@@ -75,8 +76,7 @@ def _request_xml(url: str, *, timeout: int = 45, attempts: int = 3) -> ET.Elemen
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 content = resp.read()
                 print(f"      arXiv HTTP {resp.status}: {display_url} ({len(content)} bytes)")
-            last_error = None
-            break
+            return content
         except Exception as err:
             last_error = err
             reason = (
@@ -85,13 +85,46 @@ def _request_xml(url: str, *, timeout: int = 45, attempts: int = 3) -> ET.Elemen
                 else type(err).__name__
             )
             print(f"      arXiv {reason}, attempt {attempt + 1}/{attempts}: {display_url}")
-            if attempt < attempts - 1:
-                time.sleep(2 * (attempt + 1))
+            if attempt + 1 == attempts:
+                break
+            delay = 3 * (2 ** attempt)
+            if isinstance(err, urllib.error.HTTPError) and err.code in (429, 503):
+                retry_after = (err.headers or {}).get("Retry-After", "").strip()
+                if retry_after.isdecimal():
+                    delay = max(delay, int(retry_after))
+                elif retry_after:
+                    # 日期格式或无法解析的等待提示交给下一轮定时任务处理。
+                    break
+                else:
+                    delay = max(delay, 15)
+                if delay > 60:
+                    break
+            time.sleep(delay)
 
-    if last_error is not None:
-        raise RuntimeError(f"请求失败: {url}") from last_error
+    raise RuntimeError(f"请求失败: {display_url}") from last_error
 
-    return ET.fromstring(content)
+
+def _request_xml(url: str, *, timeout: int = 45, attempts: int = 3) -> ET.Element:
+    return ET.fromstring(_request_bytes(url, timeout=timeout, attempts=attempts))
+
+
+def _fetch_listings(categories: list[str], expected_date: dt.date) -> list[Paper]:
+    """逐个核对官网公告页。任何分类缺失都不能把其余分类当作完整日报。"""
+    by_id: dict[str, Paper] = {}
+    for index, category in enumerate(dict.fromkeys(categories)):
+        if index:
+            time.sleep(15)  # arxiv.org 的抓取间隔，独立于 RSS 和 export API
+        url = ARXIV_LIST.format(category=category)
+        content = _request_bytes(url, attempts=1).decode("utf-8")
+        papers = parse_listing(content, category, expected_date)
+        print(f"      arXiv list: category={category}, date={expected_date}, raw={len(papers)}")
+        for paper in papers:
+            previous = by_id.get(paper.id)
+            if previous is None or paper.announce_type == "new" or (
+                previous.announce_type in REPLACE_TYPES and paper.announce_type == "cross"
+            ):
+                by_id[paper.id] = paper
+    return list(by_id.values())
 
 
 def parse_atom_entry(entry: ET.Element) -> Paper:
@@ -293,6 +326,8 @@ def enrich_papers_metadata(papers: list[Paper], *, batch_size: int = ENRICH_BATC
 
     chunks = [all_ids[i:i + batch_size] for i in range(0, len(all_ids), batch_size)]
     for idx, chunk in enumerate(chunks):
+        if idx:
+            time.sleep(3.0)
         params = urllib.parse.urlencode({"id_list": ",".join(chunk), "max_results": len(chunk)})
         url = f"{ARXIV_API}?{params}"
         try:
@@ -327,9 +362,6 @@ def enrich_papers_metadata(papers: list[Paper], *, batch_size: int = ENRICH_BATC
             if updated_any:
                 enriched += 1
 
-        if idx < len(chunks) - 1:
-            time.sleep(1.0)
-
     print(f"      arXiv 元数据补全完成: {enriched}/{len(papers)} 篇更新了 comments/单位/作者信息")
     return enriched
 
@@ -341,33 +373,30 @@ def fetch_announcement_papers(
     include_replace: bool = False,
     enrich_metadata: bool = True,
 ) -> FetchResult:
-    """抓取当日官方公告，必要时用 Atom 交叉核验空结果，并可选过滤 replace 与批量补全元数据。"""
+    """依次检查 RSS、Atom 和独立的分类公告页，避免空源和纯修订批次造成漏报。"""
     if not categories or not all(CATEGORY_RE.fullmatch(c) for c in categories):
         raise ValueError("configure at least one valid arXiv category")
 
     expected_date = (now or dt.datetime.now(dt.timezone.utc)).astimezone(ARXIV_TZ).date()
     category_query = "+".join(urllib.parse.quote(c, safe="") for c in dict.fromkeys(categories))
 
-    results: dict[str, list[Paper]] = {}
-    chosen_source = ""
-    raw_papers: list[Paper] | None = None
-
     for source in ("rss", "atom"):
         url = ARXIV_NEWS.format(format=source, categories=category_query)
         try:
-            results[source] = parse_news_feed(_request_xml(url), source, expected_date)
+            raw_papers = parse_news_feed(_request_xml(url), source, expected_date)
         except (RuntimeError, ValueError, ET.ParseError) as err:
             print(f"      arXiv {source} unavailable: {err}")
             continue
-        if results[source]:
-            chosen_source = source
-            raw_papers = results[source]
+        if any(include_replace or p.announce_type not in REPLACE_TYPES for p in raw_papers):
             break
-
-    if raw_papers is None:
-        if len(results) == 2:
-            return FetchResult(papers=[], raw_count=0, filtered_replace_count=0, source="rss+atom")
-        raise RuntimeError("arXiv announcement unavailable or empty without verification; no report sent")
+        print(f"      arXiv {source} 没有可收录论文，继续核验")
+    else:
+        # 两种订阅格式共享后台，HTTP 200 和当天时间戳均不能证明公告已发布。
+        source = "list"
+        try:
+            raw_papers = _fetch_listings(categories, expected_date)
+        except (RuntimeError, ValueError) as err:
+            raise RuntimeError(f"arXiv {expected_date} 公告核验失败，未发送日报: {err}") from err
 
     raw_count = len(raw_papers)
     filtered_replace = 0
@@ -394,7 +423,7 @@ def fetch_announcement_papers(
         papers=selected,
         raw_count=raw_count,
         filtered_replace_count=filtered_replace,
-        source=chosen_source,
+        source=source,
         enriched_count=enriched_count,
     )
 

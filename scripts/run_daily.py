@@ -20,8 +20,13 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Check arXiv announcement and dedup; do not call the model, write reports or send mail",
     )
+    parser.add_argument(
+        "--scheduled",
+        choices=("regular", "final"),
+        help="Skip completed dates, and notify the admin only on the last scheduled check",
+    )
     args = parser.parse_args(argv if argv is not None else [])
-    return run_daily_pipeline(fetch_only=args.fetch_only)
+    return run_daily_pipeline(fetch_only=args.fetch_only, scheduled=args.scheduled)
 
 
 if __name__ == "__main__":

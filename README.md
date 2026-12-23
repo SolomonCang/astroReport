@@ -4,7 +4,7 @@
 
 ## 核心特性
 
-- **零假空报双段式抓取**：每个工作日北京时间 13:20 抓取 [arXiv 官方公告源](https://info.arxiv.org/help/rss.html)（RSS + Atom 双源核验），自动识别并默认过滤旧文修订（`replace` / `replace-cross`），再批量回查 arXiv Atom API 补齐 `Comments`（作者备注/期刊接收状态）、第一作者单位与干净的作者列表。
+- **公告核验与重试**。周一至周五北京时间 16:00 从 [arXiv 官方公告源](https://info.arxiv.org/help/rss.html) 抓取新发与交叉投稿。RSS 和 Atom 均未取得可收录论文时，逐个核对[分类公告页](https://arxiv.org/list/astro-ph.SR/new)，再通过 API 补全作者、单位和备注。18:00 和 21:00 自动复查未完成的日报。
 - **独立去重账本**：使用 `data/seen_papers.json` 独立维护 30 天（可配）历史去重窗口，与 5 天报告文件自动清理互不干扰。
 - **两级相关性分级与并发总结**：默认调用 OpenAI `gpt-6.1-terra`，失败时自动尝试 DeepSeek，支持 Strict JSON Schema、有界并发、指数退避重试与二分降批容错。核心 8 大方向输出结构化精读 + 仪器实体标签 + 精选推荐理由，外围文献压缩为一句话速览。
 - **三层漏斗「天文观测简报」邮件**：Table 骨架 + 深色模式 + Preheader 预览摘要 + LaTeX/TeX 重音转可读 Unicode + 95 KB 自动安全阀（杜绝 Gmail 102 KB 剪裁），内置空报静默与大面积降级转管理员告警闸门。
@@ -35,7 +35,7 @@
   - `RESEND_API_KEY`: Resend 邮件服务密钥
 - **推荐隐私配置（可选，优先覆盖 `config/config.json`）**：
   - `REPORT_RECIPIENTS`（Secret）：逗号分隔的收件邮箱列表。配置后可清空 `config/config.json` 中的 `mail_list`，避免在公开仓库暴露邮箱地址。
-  - `ADMIN_EMAIL`（Secret/Variable）：降级告警接收邮箱，未配置时回退至 `config/config.json` 的 `email.admin_email`。
+  - `ADMIN_EMAIL`（Secret/Variable）接收抓取异常和摘要降级告警，未配置时使用 `config/config.json` 的 `email.admin_email`。
 
 本地运行读取 `OPENAI_API_KEY`、`DEEPSEEK_API_KEY` 和 `RESEND_API_KEY`（可用环境变量 `OPENAI_MODEL`、`OPENAI_API_BASE`、`REPORT_RECIPIENTS`、`ADMIN_EMAIL` 覆盖配置）。
 
@@ -77,6 +77,9 @@
 ## 3. 本地开发、测试与预览
 
 ```bash
+# 使用 Python 3.11 或更高版本
+python3 -m pip install -r requirements.txt
+
 # 运行全量单元测试
 python3 -m unittest discover -s tests -v
 
@@ -90,6 +93,17 @@ python3 -m scripts.preview_layout --from-report reports/2026-12-03.md
 ```
 
 ## 4. Actions 手动诊断与邮件排查
+
+定时任务使用纽约当地的公告日期。下表为北京时间的计划触发时间，GitHub Actions 排队可能导致实际执行稍晚。
+
+| 时间 | 处理方式 |
+| --- | --- |
+| 16:00、18:00 | 若公告仍不可用、仅有修订稿或去重后为空，记录警告并等待下次检查。保留上次日报和去重记录。 |
+| 21:00 | 若仍未取得新论文，仅向管理员告警，并将本次任务标为失败。节假日无公告也可能触发此提醒。 |
+
+日志中的 `来源=list` 表示从分类公告页恢复了数据。每一页都必须通过日期、分类和条目数量核验。任何分类缺页或过期都会阻止发布不完整的日报。
+
+定时任务仅在 `data/last_run.json` 记录当日 `email_status=sent` 时跳过。只发出管理员告警或发信失败时，程序保留后续重试机会，群发成功后才将论文写入去重账本。定时邮件按公告日期和邮件类型设置 [Resend 幂等键](https://resend.com/docs/dashboard/emails/idempotency-keys)，防止重复投递。手动关闭 `fetch_only` 会重新生成并尝试发送日报，仅在需要主动重发时使用。
 
 - **检查抓取**：手动触发 `Daily arXiv Report`（默认 `fetch_only=true`），零副作用检查公告与去重。
 - **检查文字摘要**：手动触发 `Check Text Summary (No Email)`，使用 `tests/fixtures/summary_papers.json` 或 `recent_arxiv` 样本验证模型输出与邮件渲染，结果上传为 `summary-check` 附件；连通性异常时可勾选 `service_probe`。

@@ -105,7 +105,7 @@ def load_config(path: str | Path = DEFAULT_CONFIG_PATH) -> AppConfig:
     admin_email = (
         os.getenv("ADMIN_EMAIL", "").strip()
         or str(email_raw.get("admin_email", "")).strip()
-        or (recipients[0] if recipients else DEFAULT_ADMIN_EMAIL)
+        or DEFAULT_ADMIN_EMAIL
     )
 
     email_cfg = EmailConfig(

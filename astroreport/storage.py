@@ -27,6 +27,15 @@ def save_json(path: str | Path, payload: Any) -> None:
     save_text(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
 
 
+def has_sent_report(path: str | Path, report_date: str) -> bool:
+    """管理员收到告警也可能有 email_sent=true，只有 sent 表示已群发。"""
+    status = Path(path)
+    if not status.exists():
+        return False
+    record = json.loads(status.read_text(encoding="utf-8"))
+    return record.get("report_date") == report_date and record.get("email_status") == "sent"
+
+
 def load_index(path: str | Path = DEFAULT_INDEX_PATH) -> dict[str, Any]:
     p = Path(path)
     if not p.exists():

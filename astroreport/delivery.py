@@ -32,6 +32,7 @@ def send_resend_email(
     subject: str,
     html_body: str,
     retries: int = 1,
+    idempotency_key: str = "",
 ) -> tuple[bool, str]:
     """统一 Resend 发信客户端：支持轻量重试与密钥/收件人日志脱敏。"""
     if not api_key or not from_email or not to_emails:
@@ -44,20 +45,18 @@ def send_resend_email(
         "html": html_body,
     }
     data = json.dumps(payload).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "astroReport-mailer/2.0 (+github-actions)",
+        "Authorization": f"Bearer {api_key}",
+    }
+    if idempotency_key:
+        headers["Idempotency-Key"] = idempotency_key
 
     last_detail = ""
     for attempt in range(retries + 1):
-        req = urllib.request.Request(
-            RESEND_URL,
-            data=data,
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "User-Agent": "astroReport-mailer/2.0 (+github-actions)",
-                "Authorization": f"Bearer {api_key}",
-            },
-            method="POST",
-        )
+        req = urllib.request.Request(RESEND_URL, data=data, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 if 200 <= resp.status < 300:
@@ -101,12 +100,54 @@ def _build_admin_alert_html(report: DailyReport, reason: str) -> str:
     )
 
 
+def deliver_fetch_alert(
+    *,
+    announcement_date: str,
+    reason: str,
+    email_cfg: EmailConfig,
+    resend_api_key: str,
+) -> DeliveryOutcome:
+    """抓取重试耗尽后，仅向管理员报告公告异常。"""
+    if not resend_api_key:
+        return DeliveryOutcome(False, "missing_api_key", "RESEND_API_KEY missing")
+    if not email_cfg.from_email or not email_cfg.admin_email:
+        return DeliveryOutcome(False, "admin_alert_failed", "missing from_email or admin_email")
+
+    repo = os.getenv("GITHUB_REPOSITORY", "")
+    run_id = os.getenv("GITHUB_RUN_ID", "")
+    logs = "GitHub Actions 日志"
+    if repo and run_id:
+        url = f"https://github.com/{repo}/actions/runs/{run_id}"
+        logs = f'<a href="{html.escape(url, quote=True)}">{logs}</a>'
+
+    ok, detail = send_resend_email(
+        api_key=resend_api_key,
+        from_email=email_cfg.from_email,
+        to_emails=[email_cfg.admin_email],
+        idempotency_key=f"astroreport/fetch-alert/{announcement_date}",
+        subject=f"[astroReport 告警] {announcement_date} arXiv 日报未群发",
+        html_body=(
+            f"<h2>{html.escape(announcement_date)} 的 arXiv 日报未群发</h2>"
+            "<p>截至最后一次定时检查，仍未取得可投递的新论文。可能是公告更新延迟，也可能是当日没有新论文。</p>"
+            f"<p>{html.escape(reason)}</p>"
+            f"<p>请查看{logs}，核对 arXiv 公告日期和论文数量。"
+            "确认公告更新后，可先用 fetch_only 模式复查。</p>"
+        ),
+    )
+    return DeliveryOutcome(
+        sent=ok,
+        status="admin_alert_sent" if ok else "admin_alert_failed",
+        detail=detail,
+    )
+
+
 def deliver_daily_email(
     *,
     report: DailyReport,
     html_body: str,
     email_cfg: EmailConfig,
     resend_api_key: str,
+    scheduled: bool = False,
 ) -> DeliveryOutcome:
     """执行投递安全闸门：0 篇静默、大面积降级仅告警管理员、正常时群发订阅者。"""
     if report.stats.papers == 0 and email_cfg.skip_empty:
@@ -135,6 +176,7 @@ def deliver_daily_email(
             api_key=resend_api_key,
             from_email=email_cfg.from_email,
             to_emails=[email_cfg.admin_email],
+            idempotency_key=f"astroreport/summary-alert/{report.report_date}" if scheduled else "",
             subject=f"[astroReport 告警] {report.report_date} 摘要降级未群发",
             html_body=_build_admin_alert_html(report, reason_text),
         )
@@ -156,6 +198,7 @@ def deliver_daily_email(
         api_key=resend_api_key,
         from_email=email_cfg.from_email,
         to_emails=email_cfg.recipients,
+        idempotency_key=f"astroreport/daily/{report.report_date}" if scheduled else "",
         subject=subject,
         html_body=html_body,
     )

@@ -1,9 +1,11 @@
 from datetime import date, datetime, timezone
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
 import xml.etree.ElementTree as ET
 
 from astroreport import arxiv_client as arxiv
+from astroreport.models import Paper
 
 NOW = datetime(2026, 12, 1, 5, 35, tzinfo=timezone.utc)
 STAMP = "Tue, 01 Dec 2026 00:00:00 -0500"
@@ -71,6 +73,22 @@ def atom_api_enrichment():
 
 
 class ArxivClientTests(unittest.TestCase):
+    def test_rate_limit_respects_retry_after_without_blocking_later_checks(self):
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = b"<rss/>"
+        for wait in (12, 600):
+            error = HTTPError("url", 429, "rate limited", {"Retry-After": str(wait)}, None)
+            with self.subTest(wait=wait), patch.object(arxiv.time, "sleep") as sleep, \
+                 patch.object(arxiv.urllib.request, "urlopen", side_effect=[error, response]) as request:
+                if wait == 12:
+                    self.assertEqual(arxiv._request_xml(arxiv.ARXIV_API).tag, "rss")
+                    sleep.assert_called_once_with(12)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        arxiv._request_xml(arxiv.ARXIV_API)
+                    sleep.assert_not_called()
+                    request.assert_called_once()
+
     def test_batches_dedup_and_filter_replace_by_default(self):
         feed = rss(
             rss_item("2611.38838", "v1", "new"),
@@ -100,15 +118,27 @@ class ArxivClientTests(unittest.TestCase):
         self.assertEqual([p.id for p in res.papers], ["2611.38838", "2509.18677"])
         self.assertEqual(res.filtered_replace_count, 0)
 
-    def test_announcement_with_only_replace_returns_valid_empty_not_error(self):
+    def test_only_revisions_checked_against_atom_and_listing(self):
         feed = rss(rss_item("2509.18677", "v3", "replace"))
-        with patch.object(arxiv, "_request_xml", return_value=feed):
+        revision = Paper("2509.18677", "T", "S", announce_type="replace")
+        with patch.object(arxiv, "_request_xml", side_effect=[feed, atom_news(announce_type="replace")]), \
+             patch.object(arxiv, "_fetch_listings", return_value=[revision]) as listing:
             res = arxiv.fetch_announcement_papers(
                 ["astro-ph.SR"], now=NOW, include_replace=False, enrich_metadata=False
             )
+        listing.assert_called_once_with(["astro-ph.SR"], NOW.date())
         self.assertEqual(res.papers, [])
         self.assertEqual(res.raw_count, 1)
         self.assertEqual(res.filtered_replace_count, 1)
+
+    def test_only_revisions_in_rss_recovered_by_atom(self):
+        feed = rss(rss_item(announce_type="replace"))
+        with patch.object(arxiv, "_request_xml", side_effect=[feed, atom_news()]), \
+             patch.object(arxiv, "_fetch_listings") as listing:
+            res = arxiv.fetch_announcement_papers(["astro-ph.SR"], now=NOW, enrich_metadata=False)
+        self.assertEqual(res.source, "atom")
+        self.assertEqual([p.id for p in res.papers], ["2611.38838"])
+        listing.assert_not_called()
 
     def test_enrichment_failure_degrades_gracefully(self):
         feed = rss(rss_item("2611.38838", "v1", "new", comment="8 pages"))
@@ -135,18 +165,47 @@ class ArxivClientTests(unittest.TestCase):
             res = arxiv.fetch_announcement_papers(["astro-ph.SR"], now=NOW, enrich_metadata=False)
         self.assertEqual(len(res.papers), 1)
 
-    def test_two_fresh_empty_feeds(self):
-        with patch.object(arxiv, "_request_xml", side_effect=[rss(), atom_news(False)]):
+    def test_two_fresh_empty_feeds_still_require_listings(self):
+        with patch.object(arxiv, "_request_xml", side_effect=[rss(), atom_news(False)]), \
+             patch.object(arxiv, "_fetch_listings", return_value=[]) as listing:
             res = arxiv.fetch_announcement_papers(["astro-ph.SR"], now=NOW, enrich_metadata=False)
+        listing.assert_called_once()
+        self.assertEqual(res.source, "list")
         self.assertEqual(res.papers, [])
+
+    def test_empty_feeds_recovered_per_category_with_cross_list_dedup_and_enrichment(self):
+        cross = Paper("2611.38838", "T", "S", announce_type="cross")
+        original = Paper("2611.38838", "T", "S", announce_type="new")
+        revision = Paper("2509.18677", "T", "S", announce_type="replace-cross")
+        with patch.object(arxiv, "_request_xml", side_effect=[rss(), atom_news(False), atom_api_enrichment()]), \
+             patch.object(arxiv, "_request_bytes", return_value=b"<html/>"), \
+             patch.object(arxiv, "parse_listing", side_effect=[[cross, revision], [original]]) as listing, \
+             patch.object(arxiv.time, "sleep"):
+            res = arxiv.fetch_announcement_papers(["astro-ph.EP", "astro-ph.SR", "astro-ph.EP"], now=NOW)
+        self.assertEqual([c.args[1] for c in listing.call_args_list], ["astro-ph.EP", "astro-ph.SR"])
+        self.assertEqual(res.source, "list")
+        self.assertEqual(res.raw_count, 2)
+        self.assertEqual(res.filtered_replace_count, 1)
+        self.assertEqual(res.papers, [original])
+        self.assertEqual(res.enriched_count, 1)
+        self.assertIn("accepted", original.comments)
+
+    def test_partial_listing_is_not_delivered(self):
+        with patch.object(arxiv, "_request_xml", side_effect=[rss(), atom_news(False)]), \
+             patch.object(arxiv, "_request_bytes", return_value=b"<html/>"), \
+             patch.object(arxiv, "parse_listing", side_effect=[[Paper("2611.38838", "T", "S")], ValueError("stale")]), \
+             patch.object(arxiv.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "stale"):
+                arxiv.fetch_announcement_papers(["astro-ph.EP", "astro-ph.SR"], now=NOW)
 
     def test_unverified_empty_raises_runtime_error(self):
         for feeds in (
             [rss(), RuntimeError("network")],
             [rss(stamp="Mon, 30 Nov 2026 00:00:00 -0500"), atom_news(False, "2026-11-30T05:00:00Z")],
         ):
-            with self.subTest(feeds=feeds), patch.object(arxiv, "_request_xml", side_effect=feeds):
-                with self.assertRaisesRegex(RuntimeError, "no report sent"):
+            with self.subTest(feeds=feeds), patch.object(arxiv, "_request_xml", side_effect=feeds), \
+                 patch.object(arxiv, "_fetch_listings", side_effect=RuntimeError("offline")):
+                with self.assertRaisesRegex(RuntimeError, "公告核验失败"):
                     arxiv.fetch_announcement_papers(["astro-ph.SR"], now=NOW, enrich_metadata=False)
 
     def test_atom_error_entry_rejected(self):
