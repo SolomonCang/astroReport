@@ -1,14 +1,14 @@
 {
-  "report_date": "2026-12-23",
-  "fetched_papers": 108,
-  "filtered_replace": 29,
+  "report_date": "2026-12-24",
+  "fetched_papers": 66,
+  "filtered_replace": 18,
   "removed_duplicates": 0,
   "dedup_lookback_days": 30,
-  "papers": 79,
-  "focus_papers": 13,
-  "fallback_papers": 2,
+  "papers": 48,
+  "focus_papers": 5,
+  "fallback_papers": 0,
   "phase2_fallback": false,
   "email_sent": true,
   "email_status": "sent",
-  "generated_at": "2026-12-23T08:07:31.987122+00:00"
+  "generated_at": "2026-12-24T08:07:10.996641+00:00"
 }
